@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 4 — The FIC0 Topology — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+.xref{background:var(--accent2);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin:1rem 0}
+.xref h4{margin:0 0 .5rem;color:var(--accent);font-size:.95rem}
+.xref table{margin:0}
+.xref td:first-child{font-family:ui-monospace,monospace;font-size:.85rem;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 4 — The FIC0 Topology</h1>
+<p class="sub">How the MSS reaches the fabric over FIC0, and what lives inside <code>FIC_0_PERIPHERALS</code>. Every claim traced to a file and line.</p>
+
+<h2>Repository provenance</h2>
+<p>All file paths and line numbers in this book refer to:</p>
+<ul>
+<li><b>Repo:</b> <code>https://github.com/polarfire-soc/polarfire-soc-discovery-kit-reference-design</code></li>
+<li><b>Version:</b> tag <code>v2026.10</code>, commit <code>a84023d1</code> (2026-08-31, "docs: update README to indicate support for new Libero SoC 2026.1 tool"), branch <code>main</code>, working tree clean</li>
+<li><b>Local checkout:</b> <code>~/fpga/src/polarfire-soc-discovery-kit-reference-design</code> on the Xeon build machine</li>
+</ul>
+<p>If Microchip updates the repo, re-verify line numbers and parameter values — they may shift between versions.</p>
+
+<h2>Design hierarchy</h2>
+<div class="diagram">MPFS_DISCOVERY_KIT            (board-level <a href="glossary.html#smartdesign">SmartDesign</a>)
+|
++-- <a href="glossary.html#mss-wrapper">MSS_WRAPPER</a>               (<a href="glossary.html#mss">MSS</a> + FIC0 initiator/target interfaces)
++-- CLOCKS_AND_RESETS
++-- <a href="glossary.html#fic0">FIC_0_PERIPHERALS</a>         (the FIC0 fabric subsystem)
+    |
+    +-- <a href="glossary.html#dma">DMA_CONTROLLER</a>        (Microchip DMA IP)
+    +-- <a href="glossary.html#dma">DMA_INITIATOR</a>         (DMA data-mover master)
+    +-- <a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a>        (= <a href="glossary.html#coreaxi4interconnect">CoreAXI4INTERCONNECT</a> 2.9.100)
+    +-- <a href="glossary.html#mss-lsram">MSS_LSRAM</a>             (= <a href="glossary.html#pf-sram-ahbl-axi">PF_SRAM_AHBL_AXI</a>, 20 KiB fabric <a href="glossary.html#lsram">SRAM</a>)</div>
+<p>The parent also contains board peripherals: DIP switches, FTDI UART, LEDs, Raspberry Pi header, and clock/reset infrastructure. Don't confuse the board-level design with the internal FIC0 data path.</p>
+
+<h2 id="hard-soc-vs-fabric">Hard SoC vs. programmable fabric: two domains on one die</h2>
+
+<p><b>The PolarFire SoC (MPFS095T) contains two physically distinct subsystems:</b></p>
+
+<ol>
+<li><b>The MSS (hard SoC)</b> — 5× RISC-V U54 cores, L2 cache, DDR controller, boot ROM, fixed-function processor infrastructure. This is <b>hard silicon</b>: it exists whether we design anything or not. Synthesis and place-and-route do <i>not</i> build it; Libero instantiates it as <code>MSS_WRAPPER</code> and wires the fabric to its FIC interfaces.</li>
+<li><b>The FPGA fabric</b> — the programmable logic: 93,000 logic elements (4-input LUT + DFF), Block RAM, routing, I/O. <b>This is what we build.</b> Our counter, the interconnect, the DMA controller, the LSRAM controller — all fabric logic, synthesized from Verilog.</li>
+</ol>
+
+<div class="fact"><b>Why this distinction matters:</b> the MSS is a <i>complete computer on its own</i>. With <b>zero fabric image loaded</b>, the RISC-V cores boot, DDR works, and Linux runs — console included (the board's console is <code>mmuart4</code> at <code>0x20106000</code>, a <i>hard</i> MSS UART, not the fabric's <code>coreuart0</code> at <code>0x40000300</code>). The fabric is an <i>optional extension</i> you attach to the bus. Delete every peripheral (DMA, LSRAM, our counter) and the SoC still functions; it's just missing those devices.</div>
+
+<p><b>The FIC interfaces are the bridge:</b> the MSS's master ports (<code>FIC_0_AXI4_INITIATOR</code>, <code>FIC_1_AXI4_INITIATOR</code>, etc.) come <i>out of</i> the hard silicon and <i>into</i> the fabric, where our interconnect and peripherals live. When Linux does <code>readl(0x60020000)</code>, the transaction travels: RISC-V core → MSS internal bus → FIC0 master port → fabric interconnect → our counter's slave port. The fabric doesn't "contain" the CPU; it's a separate domain the CPU talks to.</p>
+
+<p><b>Resource accounting:</b> the MSS wrapper shows only ~11 LUTs in the resource report — those are the I/O pads and interface glue, not the CPU cores (which are hard macros). The <i>fabric</i> logic (14,406 LUTs in this design) is the interconnect, DMA, LSRAM controller, APB peripherals, and our counter. You have ~85% of the fabric free (93K total, 14K used).</p>
+
+<h2>Cross-file connection map</h2>
+<p>These are the <b>exact</b> Tcl commands that wire FIC0 together, grouped by which file contains them:</p>
+
+<div class="xref">
+<h4>File: <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl"><code>script_support/components/MPFS_DISCOVERY_KIT.tcl</code></a> (parent design)</h4>
+<table>
+<tr><th>Line</th><th>What it connects</th><th>Meaning</th></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L137">137</a></td><td><a href="glossary.html#fic0"><code>FIC_0_PERIPHERALS</code></a> → instance <code>FIC_0_PERIPHERALS_0</code></td><td>Instantiates the FIC0 subsystem</td></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L235">235</a></td><td><code>CLOCKS_AND_RESETS_0:FIC_0_CLK</code> → <code>FIC_0_PERIPHERALS_0:ACLK</code> → <a href="glossary.html#mss-wrapper"><code>MSS_WRAPPER_0:FIC_0_ACLK</code></a></td><td>FIC0 clock fan-out (3-way net)</td></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L243">243</a></td><td><code>CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK</code> → <code>FIC_0_PERIPHERALS_0:ARESETN</code></td><td>FIC0 reset</td></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L259">259</a></td><td><code>FIC_0_PERIPHERALS_0:<a href="glossary.html#dma">DMA_CONTROLLER_IRQ</a></code> → <code>MSS_WRAPPER_0:MSS_INT_F2M[2:2]</code></td><td>DMA interrupt to <a href="glossary.html#mss">MSS</a> (fabric→MSS interrupt #2)</td></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L369">369</a></td><td><code>FIC_0_PERIPHERALS_0:AXI4mmaster0</code> → <a href="glossary.html#mss-wrapper"><code>MSS_WRAPPER_0:FIC_0_AXI4_INITIATOR</code></a></td><td><b>CPU→fabric <a href="glossary.html#axi">AXI</a> path</b> (the one our counter uses)</td></tr>
+<tr><td><a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L370">370</a></td><td><code>FIC_0_PERIPHERALS_0:AXI4mslave0</code> → <a href="glossary.html#mss-wrapper"><code>MSS_WRAPPER_0:FIC_0_AXI4_TARGET</code></a></td><td><b>Fabric→MSS <a href="glossary.html#axi">AXI</a> path</b> (DMA data path)</td></tr>
+</table>
+</div>
+
+<div class="xref">
+<h4>File: <a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>script_support/components/FIC_0_PERIPHERALS.tcl</code></a> (FIC0 subsystem internals)</h4>
+<table>
+<tr><th>Line</th><th>What it does</th><th>Meaning</th></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L201">~201</a></td><td><code>sd_instantiate_component <a href="glossary.html#dma">DMA_CONTROLLER</a></code></td><td>Adds the DMA controller</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L203">~203</a></td><td><code>sd_create_pin_slices <a href="glossary.html#dma">DMA_CONTROLLER</a>:INTERRUPT [0:0]</code></td><td>Extracts bit 0 of the interrupt vector</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L204">~204</a></td><td><code>sd_connect_pins_to_constant <a href="glossary.html#dma">DMA_CONTROLLER</a>:STRTDMAOP → GND</code></td><td>Ties off the manual DMA-start pin (software-triggered only)</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L208">~208</a></td><td><code>sd_instantiate_component <a href="glossary.html#dma">DMA_INITIATOR</a></code></td><td>Adds the DMA initiator</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L213">~213</a></td><td><code>sd_instantiate_component <a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a></code></td><td>Adds the <a href="glossary.html#axi">AXI</a> interconnect</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L218">~218</a></td><td><code>sd_instantiate_component <a href="glossary.html#mss-lsram">MSS_LSRAM</a></code></td><td>Adds the <a href="glossary.html#lsram">SRAM</a></td></tr>
+<tr><td>~240</td><td><code>sd_instantiate_component COUNTER_AXI_SLAVE</code> + <code>sd_connect_pins</code> to <code>AXI4mslave2</code></td><td>Adds our counter (Dec 13)</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L222">~222</a></td><td><code>sd_connect_pins ACLK → all four components</code></td><td>Clock fan-out inside FIC0</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L223">~223</a></td><td><code>sd_connect_pins ARESETN → all four components</code></td><td>Reset fan-out inside FIC0</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L224">~224</a></td><td><code><a href="glossary.html#dma">DMA_CONTROLLER</a>:INTERRUPT[0:0] → DMA_CONTROLLER_IRQ</code></td><td>Routes interrupt slice to the subsystem port</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L228">~228</a></td><td><code>AXI4mmaster0 → <a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a>:AXI4mmaster0</code></td><td>CPU path enters the interconnect's master port</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L229">~229</a></td><td><code>AXI4mslave0 → <a href="glossary.html#dma">DMA_INITIATOR</a>:AXI4mslave0</code></td><td>DMA data exits via subsystem's slave port</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L230">~230</a></td><td><code><a href="glossary.html#dma">DMA_CONTROLLER</a>:AXI4InitiatorDMA_IF → <a href="glossary.html#dma">DMA_INITIATOR</a>:AXI4mmaster0</code></td><td>DMA controller's data-master interface → initiator</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L231">~231</a></td><td><code><a href="glossary.html#dma">DMA_CONTROLLER</a>:AXI4TargetCtrl_IF → <a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a>:AXI4mslave0</code></td><td><b>DMA control register → interconnect slave0</b></td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L232">~232</a></td><td><code><a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a>:AXI4mslave1 → <a href="glossary.html#mss-lsram">MSS_LSRAM</a>:AXI4_Slave</code></td><td><b><a href="glossary.html#lsram">SRAM</a> → interconnect slave1</b></td></tr>
+</table>
+</div>
+
+<h2>The interconnect: <a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a></h2>
+<p>Source: <a href="repo/script_support/components/FIC0_INITIATOR.tcl#L5"><code>script_support/components/FIC0_INITIATOR.tcl</code></a>, line 5:</p>
+<pre><code># Exporting Component Description of FIC0_INITIATOR to TCL
+# Family: PolarFireSoC
+# Part Number: MPFS095T-1FCSG325E
+# Create and Configure the core component FIC0_INITIATOR
+create_and_configure_core -core_vlnv {Actel:DirectCore:COREAXI4INTERCONNECT:2.9.100} -component_name {FIC0_INITIATOR} -params {\
+    "ADDR_WIDTH:38"  \
+    "CROSSBAR_MODE:0"  \
+    "DATA_WIDTH:64"  \
+    "DWC_ADDR_FIFO_DEPTH_CEILING:64"  \
+    "ID_WIDTH:8"  \
+    "MASTER0_CHAN_RS:true"  \
+    "MASTER0_CLOCK_DOMAIN_CROSSING:false"  \
+    "MASTER0_DATA_WIDTH:64"  \
+    "MASTER0_DWC_DATA_FIFO_DEPTH:16"  \
+    "MASTER0_READ_INTERLEAVE:false"  \
+    "MASTER0_READ_SLAVE0:true"  \
+    "MASTER0_READ_SLAVE1:true"  \
+    ...</code></pre>
+<p><b>Key observation:</b> <code>FIC0_INITIATOR</code> is <b>not custom RTL</b> — it's a configured instance of Microchip's <a href="glossary.html#coreaxi4interconnect"><code>CoreAXI4INTERCONNECT</code></a> IP (version 2.9.100). The "interconnect" is a commercial crossbar with 32 configurable slave ports.</p>
+
+<h2>The two <a href="glossary.html#axi">AXI</a> paths</h2>
+
+<h3>Path 1: Processor → Fabric (our counter's path)</h3>
+<div class="diagram">RISC-V U54 CPU
+    |
+    |  (CPU executes load/store to 0x6000_xxxx or 0x6001_xxxx)
+    v
+<a href="glossary.html#mss-wrapper">MSS_WRAPPER</a>
+    FIC_0_AXI4_INITIATOR  (<a href="glossary.html#axi">AXI</a> master, initiates transactions)
+    |
+    |  MPFS_DISCOVERY_KIT.tcl:369
+    v
+<a href="glossary.html#fic0">FIC_0_PERIPHERALS</a>.AXI4mmaster0  (subsystem boundary)
+    |
+    |  FIC_0_PERIPHERALS.tcl:228
+    v
+<a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a> (<a href="glossary.html#coreaxi4interconnect">CoreAXI4INTERCONNECT</a>)
+    Master port 0 ← CPU's transaction arrives here
+    |
+    |  Address decode: which SLAVE*_START/END_ADDR matches?
+    |
+    +---- slave0 (0x60010000-0x6001ffff) --> <a href="glossary.html#dma">DMA_CONTROLLER</a>:AXI4TargetCtrl_IF
+    |
+    +---- slave1 (0x60000000-0x60000fff) --> <a href="glossary.html#mss-lsram">MSS_LSRAM</a>:AXI4_Slave
+    |
+    +---- slave2 (0x60020000-0x60020470) --> COUNTER_AXI_SLAVE:AXI4SLAVE   [ours]
+    |
+    +---- slave3 (0x60030000-0x60030fff) --> DEBUG_SLAVE:AXI4SLAVE          [ours, diagnostic]
+    |
+    +---- slave4..31 (configured, NOT connected in this design)</div>
+
+<h3>Path 2: Fabric → MSS (DMA data path)</h3>
+<div class="diagram"><a href="glossary.html#dma">DMA_CONTROLLER</a>
+    AXI4InitiatorDMA_IF  (DMA wants to read/write memory)
+    |
+    |  FIC_0_PERIPHERALS.tcl:230
+    v
+<a href="glossary.html#dma">DMA_INITIATOR</a>.AXI4mmaster0
+    |
+    |  (internal to DMA_INITIATOR)
+    v
+DMA_INITIATOR.AXI4mslave0
+    |
+    |  FIC_0_PERIPHERALS.tcl:229
+    v
+<a href="glossary.html#fic0">FIC_0_PERIPHERALS</a>.AXI4mslave0  (subsystem boundary)
+    |
+    |  MPFS_DISCOVERY_KIT.tcl:370
+    v
+<a href="glossary.html#mss-wrapper">MSS_WRAPPER</a>
+    FIC_0_AXI4_TARGET  (<a href="glossary.html#axi">AXI</a> slave, accepts transactions from fabric)
+    |
+    v
+MSS internal bus → DDR controller, peripherals, etc.</div>
+
+<h2>Directionality at the <a href="glossary.html#fic0">FIC_0_PERIPHERALS</a> boundary</h2>
+<table>
+<tr><th>Port</th><th>Signal direction</th><th>What it means</th></tr>
+<tr><td><code>AXI4mmaster0</code></td><td>Request signals <b>IN</b>, response signals <b>OUT</b></td><td>MSS initiator sends requests <i>into</i> fabric; fabric responds back. <b>This is Path 1.</b></td></tr>
+<tr><td><code>AXI4mslave0</code></td><td>Request signals <b>OUT</b>, response signals <b>IN</b></td><td>Fabric master sends requests <i>to</i> MSS; MSS responds back. <b>This is Path 2.</b></td></tr>
+</table>
+<p>FIC0 is used for <b>both directions</b>. Don't oversimplify it into a one-way connection.</p>
+
+<h2>The components inside <a href="glossary.html#fic0">FIC_0_PERIPHERALS</a></h2>
+<table>
+<tr><th>Component</th><th>What it is</th><th><a href="glossary.html#axi">AXI</a> role</th><th>Connected to</th></tr>
+<tr><td><b><a href="glossary.html#dma">DMA_CONTROLLER</a></b></td><td>Microchip DMA IP (control plane)</td><td>AXI target (control registers)</td><td>Interconnect slave0 @ <code>0x60010000</code></td></tr>
+<tr><td><b><a href="glossary.html#dma">DMA_INITIATOR</a></b></td><td>DMA's data-mover (AXI master for transfers)</td><td>AXI master (data path)</td><td>Subsystem's <code>AXI4mslave0</code> → MSS target</td></tr>
+<tr><td><b><a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a></b></td><td><a href="glossary.html#coreaxi4interconnect"><code>CoreAXI4INTERCONNECT 2.9.100</code></a> (the crossbar)</td><td>AXI interconnect</td><td>Master0 ← CPU; slave0/1 → targets</td></tr>
+<tr><td><b><a href="glossary.html#mss-lsram">MSS_LSRAM</a></b></td><td><a href="glossary.html#pf-sram-ahbl-axi"><code>PF_SRAM_AHBL_AXI</code></a> (20 KiB fabric <a href="glossary.html#lsram">SRAM</a>)</td><td>AXI target (memory)</td><td>Interconnect slave1 @ <code>0x60000000</code></td></tr>
+<tr><td><b>COUNTER_AXI_SLAVE</b> <i>(ours, added Dec 13)</i></td><td>Our ~200-line Verilog register file, wrapped as a component (<a href="ch13-component-wrap.html">Ch 13</a>)</td><td>AXI target (registers)</td><td>Interconnect slave2 @ <code>0x60020000</code></td></tr>
+<tr><td><b>DEBUG_SLAVE</b> <i>(ours, diagnostic)</i></td><td>A ~130-line "always answers 0xCAFEBABE" slave &mdash; the logic-analyzer trick that proved the design was loaded (<a href="ch14-testing.html">Ch 14</a>)</td><td>AXI target (registers)</td><td>Interconnect slave3 @ <code>0x60030000</code></td></tr>
+</table>
+
+<div class="hyp"><b>Caution:</b> configured ≠ connected. The interconnect has 32 <i>configured</i> slave interfaces (with address ranges and permissions), but only slave0 and slave1 are actually <i>wired</i> to components in this SmartDesign. The other 30 are spare capacity.</div>
+
+<h2>Where the counter went (done Dec 13)</h2>
+<p>The predicted approach was correct, with one surprise. The five steps as actually executed:</p>
+<ol>
+<li>Wrote the <a href="glossary.html#axi">AXI</a>-slave RTL (<a href="ch09-axi-slave-protocol.html">Ch 9</a>, <a href="ch14-testing.html">Ch 14</a>) — full AXI4, not Lite, and burst-capable.</li>
+<li>Wrapped it as a component with <code>create_hdl_core</code> + <code>hdl_core_add_bif</code> (<a href="ch13-component-wrap.html">Ch 13</a>) and registered the new HDL in <code>script_support/hdl_source.tcl</code> — the step that is easy to forget and fails with a misleading error.</li>
+<li>Instantiated it in <code>FIC_0_PERIPHERALS.tcl</code> and connected its interface to interconnect port <code>AXI4mslave2</code>.</li>
+<li>Gave that port the range <code>0x60020000&ndash;0x60020470</code> in <code>FIC0_INITIATOR.tcl</code> (it already had one in the reference design — we reused it) and bumped <code>NUM_SLAVES</code>.</li>
+<li><a href="glossary.html#device-tree">Device-tree</a> node: still <b>to do</b> (deliberately left to the reader, along with the driver).</li>
+</ol>
+<p>The surprise: the design <i>did</i> build and run, but for two days the chip kept running an <b>old</b> design because the build flow re-used the last saved project instead of regenerating from the edited files. See <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch 11</a> &mdash; it is the single most expensive lesson in this book.</p>
+
+<div class="nav">
+<a href="ch03-smartdesign.html">← Chapter 3</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch05-address-map.html">Chapter 5: The Address Map →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

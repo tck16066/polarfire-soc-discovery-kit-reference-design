@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Notes — Lessons Learned — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Field Notes — Lessons Learned</h1>
+<p class="sub">The condensed version: what this project taught, in the order it hurt. Each item links to the chapter that tells the full story.</p>
+
+<h2>Debugging method (the transferable part)</h2>
+
+<p><b>1. Verify the artifact, not the source.</b> "I edited the file and the build succeeded" proves nothing. Check the <i>output</i>: grep the synthesis log for your module name, check that the flow said "Creating a new project", look at the job file's timestamp. Two days of "the counter is broken" were really "the counter was never in the chip." → <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch 11</a></p>
+
+<p><b>2. When two hypotheses predict the same symptom, change the instrument — not the effort.</b> "Design not loaded" and "slave never answers" both wedge the bus identically. Re-running the same read cannot separate them. What did: a new observable (a signature slave that always answers) and a positive check of the netlist. → <a href="ch11-smartdesign-to-bitstream.html#debug-method">Ch 11, debug methodology</a></p>
+
+<p><b>3. Isolate with the cheapest known-good neighbour.</b> Before rebuilding anything, read the DMA controller's register (<code>0x60010000</code> → <code>0x00020064</code>): proof that 32-bit fabric reads work, which moved suspicion off the bus and onto the counter RTL. → <a href="ch09-axi-slave-protocol.html">Ch 9</a></p>
+
+<p><b>4. Negative evidence is only as strong as your pattern.</b> The "there are no address parameters" conclusion came from grepping the wrong vocabulary. And if you want to trust an in-range read, verify that an <i>out-of-range</i> read does <b>not</b> answer. → <a href="ch05-address-map.html">Ch 5</a>, <a href="ch11-smartdesign-to-bitstream.html#debug-method">Ch 11</a></p>
+
+<p><b>5. Wrong data is worse than no data.</b> Reads from aliased memory returned stable, plausible values and produced an entire false theory ("the fabric clock is dead"). A fault would have been kinder. Prove the address mapping before interpreting values. → <a href="ch11-smartdesign-to-bitstream.html#address-model">Ch 11, address model</a></p>
+
+<p><b>6. Suspect the test before the design — then verify which is right.</b> A failing assertion means "expectation and DUT disagree," not "DUT is wrong." One of our two caught bugs was a wrong expected value (byte order), not RTL. → <a href="ch14-testing.html">Ch 14</a></p>
+
+<p><b>7. A testbench can share the design's blind spot.</b> All seven tests passed while the hardware hung, because the test drove the same single-beat shape the RTL assumed. Ask: what transaction shape has this suite never sent? → <a href="ch14-testing.html#blind-spot">Ch 14, the missing test</a></p>
+
+<p><b>8. Before declaring a hang, check the process tree.</b> A "stalled" build was <code>tao_bin</code> doing timing analysis at 99.6% CPU. Log staleness is not evidence of death.</p>
+
+<h2>Hardware truths that cost the most time</h2>
+
+<p><b>9. AXI has no NACK and no timeout.</b> An unanswered transaction freezes the CPU — SSH dies, ping survives (the NIC is hardware), only a power cycle recovers. Always answer; use <code>SLVERR</code> for addresses you don't decode. → <a href="ch09-axi-slave-protocol.html#golden">Ch 9, golden rule</a></p>
+
+<p><b>10. Bursts are not optional for a narrow slave.</b> The CPU master is 64-bit; a 32-bit slave port receives an ordinary read as <code>ARLEN=1</code>, two beats. Honour <code>LEN</code>, count beats, assert <code>RLAST</code>. → <a href="ch09-axi-slave-protocol.html#bursts">Ch 9, bursts</a></p>
+
+<p><b>11. The fabric address map is identity.</b> Fabric slave addresses are the MSS physical addresses; the DT <code>ranges</code> entry says <code>0x60000000 → 0x60000000</code>. <code>0x2xxxxxxx</code> is not a fabric window. → <a href="ch11-smartdesign-to-bitstream.html#address-model">Ch 11</a></p>
+
+<p><b>12. Configured ≠ connected ≠ exposed.</b> The interconnect can "configure" 32 slaves in its decode table while only exposing <code>NUM_SLAVES</code> physical ports; a <code>Pin '' does not exist</code> error means check that count. → <a href="ch13-component-wrap.html">Ch 13</a></p>
+
+<p><b>13. Put a signature block at a new address before debugging a complicated peripheral.</b> A trivial always-answering slave tells you "the design is loaded" in one safe read, and separates a platform problem from a logic problem. → <a href="glossary.html#signature-slave">glossary</a></p>
+
+<p><b>14. Know what persists.</b> The design lives in on-chip sNVM and is auto-configured at every power-on, so a flashed design survives reboots. The board boots Linux from a microSD card; p2 is U-Boot, not a bitstream. → <a href="glossary.html#snvm">sNVM</a>, <a href="glossary.html#boot-media">boot media</a></p>
+
+<h2>Build flow</h2>
+
+<p><b>15. One file, four registrations.</b> A new Verilog file needs: the <code>.v</code> present, an <code>import_files</code> line in <code>hdl_source.tcl</code>, a component Tcl (<code>create_hdl_core</code> + <code>hdl_core_add_bif</code>), and a <code>source</code> line for that Tcl. Miss the import and you get a misleading "you must specify the file parameter" error. → <a href="ch13-component-wrap.html#registration">Ch 13</a></p>
+
+<p><b>16. Archive before rebuild; require "Creating a new project".</b> The flow re-uses an existing project directory and silently builds stale state. Rename the old project, never delete; read the log line. → <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch 11</a></p>
+
+<p><b>17. Every stage has a verification signal.</b> Synthesis: your module name in the log. P&amp;R: positive worst slack. Export: new job size/timestamp. Flash: PROGRAM PASSED. Boot: a read you designed to be unambiguous. Use all five. → <a href="ch11-smartdesign-to-bitstream.html">Ch 11</a></p>
+
+<p><b>18. The device tree ships inside the kernel image container, not beside it.</b> There is no loose <code>.dtb</code> on the boot partition — the base tree is the <code>fdt</code> payload of <code>fitImage</code>, and the source tree can disagree with the shipped blob (it did: <code>disabled</code> in the .dtsi, <code>okay</code> in the image that boots). Extract and decompile the blob before planning any DT edit. &rarr; <a href="ch07-linux-side.html#where-dt-lives">Ch 7</a></p>
+
+<div class="fact"><b>The one-sentence version:</b> most of the time was not spent on things that were hard to understand — it was spent on things that were easy to believe. Change the instrument before you try harder.</div>
+
+<div class="nav">
+<a href="index.html">← Index</a>
+<a class="home" href="index.html">⌂ Home</a>
+<a href="glossary.html">Glossary →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+</body>
+</html>

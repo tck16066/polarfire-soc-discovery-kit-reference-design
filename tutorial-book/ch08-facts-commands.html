@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 8 — Established Facts &amp; Commands — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 8 — Established Facts &amp; Commands</h1>
+<p class="sub">The reference appendix: every verified finding, every command run with its result, and the standing cautions.</p>
+
+<h2>Established facts (verified by observation)</h2>
+<ol>
+<li><b>Design hierarchy:</b> <code>MPFS_DISCOVERY_KIT</code> → <code>MSS_WRAPPER</code>, <code>CLOCKS_AND_RESETS</code>, <code>FIC_0_PERIPHERALS</code>; the latter contains <code>DMA_CONTROLLER</code>, <code>DMA_INITIATOR</code>, <code>FIC0_INITIATOR</code>, <code>MSS_LSRAM</code>.</li>
+<li><b>FIC0_INITIATOR is not custom RTL</b> — it is <code>Actel:DirectCore:COREAXI4INTERCONNECT:2.9.100</code>, configured with <code>ADDR_WIDTH:38</code>, <code>DATA_WIDTH:64</code>, <code>ID_WIDTH:8</code>, <code>CROSSBAR_MODE:0</code>, <code>MASTER0_CLOCK_DOMAIN_CROSSING:false</code>, <code>MASTER0_READ_INTERLEAVE:false</code>.</li>
+<li><b>32 configured slave interfaces</b> (32 <code>SLAVE*_DATA_WIDTH</code> entries; 64 master-0 read/write permission entries). In the reference design only slaves 0 and 1 are connected; <b>we added slaves 2 and 3</b> (<code>NUM_SLAVES</code> 2→4).</li>
+<li><b>Connected targets:</b> slave0 → <code>DMA_CONTROLLER:AXI4TargetCtrl_IF</code>; slave1 → <code>MSS_LSRAM:AXI4_Slave</code>; slave2 → <code>COUNTER_AXI_SLAVE</code> (ours, <code>0x60020000</code>); slave3 → <code>DEBUG_SLAVE</code> (ours, <code>0x60030000</code>).</li>
+<li><b>Address decoding lives in the interconnect core parameters</b> as <code>SLAVE*_START_ADDR</code>/<code>SLAVE*_END_ADDR</code> (<code>FIC0_INITIATOR.tcl</code> lines ~1142–1455). No separate FIC0 address-generation SmartDesign exists. Full table in <a href="ch05-address-map.html">Chapter 5</a>.</li>
+<li><b>Full AXI4, not Lite:</b> 64-bit data, IDs, burst lengths/types present; master-side address width 38 bits, slave-side 32 bits; master response IDs 8-bit, slave response ID inputs 9-bit (the extra bit is interconnect bookkeeping for width adapters; it produces the benign <code>SLAVE2_AWID[0-8]</code> warning at build time). <b>Consequence: a slave must handle bursts</b> — even one CPU 32-bit read arrives as a 2-beat burst at a 32-bit slave port.</li>
+<li><b>MSS connections:</b> <code>FIC_0_PERIPHERALS_0:AXI4mmaster0</code> ↔ <code>MSS_WRAPPER_0:FIC_0_AXI4_INITIATOR</code>; <code>AXI4mslave0</code> ↔ <code>MSS_WRAPPER_0:FIC_0_AXI4_TARGET</code>. FIC0 carries both directions.</li>
+<li><b>MSS_LSRAM is <code>PF_SRAM_AHBL_AXI</code></b>: 2048×80-bit (~20 KiB) fabric SRAM with AXI (64-bit) + AHB-Lite interfaces; ECC disabled; byte enables on.</li>
+<li><b>FIC0 clock/reset/interrupt:</b> <code>CLOCKS_AND_RESETS_0:FIC_0_CLK</code> → fabric ACLK; <code>RESETN_FIC_0_CLK</code> → ARESETN; <code>DMA_CONTROLLER_IRQ</code> → <code>MSS_INT_F2M[2:2]</code>.</li>
+<li><b>Board:</b> MPFS095T, U54-MC RISC-V, Microchip Distro 1.0 / Linux 6.18.17, root SSH with empty password, DHCP IP (last known 192.168.1.233).</li>
+<li><b>Device tree (verified Dec 5):</b> FIC0 fabric space appears under <code>/proc/device-tree/fabric-bus@40000000/</code>. <code>dma-controller@60010000</code> (reg 0x60010000, size 0x1000) matches FIC0 slave0; <code>uio@60000000</code> (reg 0x60000000, size 0x1000, named "fpga_lsram") matches FIC0 slave1. Hardware map and software map agree exactly. No node for slave2 — it was spare in the reference design and is now our counter, so <b>the device-tree node for <code>0x60020000</code> is the remaining work</b>. Source: <code>github.com/linux4microchip/linux</code> branch <code>linux-6.18-mchp</code>, files <code>arch/riscv/boot/dts/microchip/mpfs-disco-kit{.dts,-fabric.dtsi}</code> (cloned to book as <code>kernel-dts/</code>).</li>
+</ol>
+
+<h2>Commands run and their significance</h2>
+<h3>Dec 4 session (from handoff)</h3>
+<pre><code>grep -n 'FIC_0_PERIPHERALS' script_support/components/*.tcl
+# → FIC_0_PERIPHERALS.tcl, MPFS_DISCOVERY_KIT.tcl (parent instantiates + connects)
+sed -n '369,370p' script_support/components/MPFS_DISCOVERY_KIT.tcl
+# → the two MSS AXI connections
+grep -nE 'sd_instantiate_component|sd_connect_|sd_create_bif_port' \
+script_support/components/FIC_0_PERIPHERALS.tcl
+# → four instantiations + all internal connections
+find script_support -iname '*FIC0_INITIATOR*'
+# → default + 3 alternative configurations
+head -25 script_support/components/FIC0_INITIATOR.tcl
+# → CoreAXI4INTERCONNECT 2.9.100 declaration
+grep -c '"SLAVE[0-9]*_DATA_WIDTH:' script_support/components/FIC0_INITIATOR.tcl
+# → 32
+grep -c '"MASTER0_\(READ\|WRITE\)_SLAVE[0-9]*:' script_support/components/FIC0_INITIATOR.tcl
+# → 64 (32 read + 32 write permissions)
+grep -E '"SLAVE[0-3]_(DATA_WIDTH|ADDR_WIDTH):|"MASTER0_(READ|WRITE)_SLAVE[0-3]:' \
+script_support/components/FIC0_INITIATOR.tcl
+# → R/W enabled for slaves 0-3; widths alternate 32/64
+grep -n 'FIC0_INITIATOR:AXI4mslave' script_support/components/FIC_0_PERIPHERALS.tcl
+# → only slave0 (DMA ctrl) and slave1 (MSS_LSRAM) connected
+grep -R -n 'MSS_LSRAM' script_support/components
+# → instantiation + MSS_LSRAM.tcl definition
+cat script_support/components/MSS_LSRAM.tcl
+# → PF_SRAM_AHBL_AXI config (27 lines)</code></pre>
+
+<h3>Dec 5 session (address-map investigation)</h3>
+<pre><code># False negative — pattern didn't match literal parameter names:
+grep -nEi 'address.*segment|segment.*address|assign.*address|configure.*address|address_space' \
+script_support/components/FIC_0_PERIPHERALS.tcl      # → no output
+grep -nEi '...' script_support/components/MPFS_DISCOVERY_KIT.tcl   # → no output
+# Broadened search found FIC3/APB address files (not applicable to FIC0):
+grep -rlEi 'sd_.*address|address.*map|assign_base|base_addr' script_support/
+# → FIC_3_ADDRESS_GENERATION.tcl, FIC_3_0x4000_0xxx.tcl, FIC_3_0x4xxx_xxxx.tcl, ...
+# The hit:
+grep -nEi 'addr|base|mask|offset|decode' script_support/components/FIC0_INITIATOR.tcl \
+| grep -viE 'ADDR_WIDTH'
+# → SLAVE*_START_ADDR / SLAVE*_END_ADDR at lines 1142-1455
+grep -nE '"SLAVE[0-9]+_(START|END)_ADDR:' script_support/components/FIC0_INITIATOR.tcl
+# → full 32-slave map (see Chapter 5 table)</code></pre>
+
+<h3>Dec 5 session (board reachability)</h3>
+<pre><code>ssh root@192.168.1.233 'cat /proc/device-tree/...'   # → timeout (board off)
+ssh tkemp@192.168.1.244 'ip neigh | grep 192.168.1'  # → .233 STALE, Microchip OUI MAC
+ssh tkemp@192.168.1.244 'ls /dev/ttyUSB*'            # → empty (board unpowered)</code></pre>
+
+<h3>Dec 5 session (later — device tree inspection)</h3>
+<pre><code># Board powered on via ~/fpga_on.sh (chip-tool onoff 101 1)
+# Board reachable: ping 0.2-0.5ms, MAC 00:04:a3:53:ba:c9 (Microchip)
+# SSH via thinkpad jump host (direct SSH from Mac timed out)
+ssh tkemp@192.168.1.244 'ssh root@192.168.1.233 "ls /proc/device-tree/"'
+# → fabric-bus@22000000, fabric-bus@40000000, soc, cpus, memory@*, etc.
+ssh ... 'ls /proc/device-tree/fabric-bus@40000000/'
+# → dma-controller@60010000, uio@60000000, i2c@40000200, pwm@40000000, serial@40000300
+ssh ... 'cat /proc/device-tree/fabric-bus@40000000/dma-controller@60010000/reg | hexdump -C'
+# → 0x60010000, size 0x10000 (64 KiB) — matches FIC0 slave0
+ssh ... 'cat /proc/device-tree/fabric-bus@40000000/uio@60000000/reg | hexdump -C'
+# → 0x60000000, size 0x1000 (4 KiB) — matches FIC0 slave1
+ssh ... 'cat /proc/device-tree/fabric-bus@40000000/uio@60000000/linux,uio-name'
+# → "fpga_lsram" — confirms this is MSS_LSRAM via UIO framework
+ssh ... 'find /proc/device-tree -name "*counter*" -o -name "*6002*"'
+# → empty — no node for slave2 (spare/unconnected)</code></pre>
+
+<h2>Standing cautions</h2>
+<ul>
+<li><b>Configured ≠ connected.</b> 32 configured slave interfaces; only 2 connected in this SmartDesign.</li>
+<li><b>Do not assume AXI4-Lite.</b> The interconnect slave ports are full AXI4, and accesses are split into bursts for narrow slaves. A slave that answers only single beats never answers at all.</li>
+<li><b>Never leave an AXI transaction unanswered.</b> AXI has no NACK and no timeout; silence wedges the CPU. Answer unmapped offsets with SLVERR.</li>
+<li><b>Don't confuse MSS-side terminology:</b> <code>FIC_0_AXI4_INITIATOR</code>/<code>FIC_0_AXI4_TARGET</code> are from the MSS perspective.</li>
+<li><b><code>mirroredMaster</code></b> role needs IP-XACT context; don't infer topology from the name.</li>
+<li><b>MSS_LSRAM's 80-bit width is unexplained</b> — don't assert ECC (it's disabled) or metadata without docs.</li>
+<li><b>Negative grep results</b> only rule out what the pattern could match — verify vocabulary before concluding absence (the Dec 5 lesson).</li>
+<li><b>Don't switch FIC0_INITIATOR configurations</b> — the default is <code>script_support/components/FIC0_INITIATOR.tcl</code>.</li>
+<li><b>Board power rule:</b> off only after safe <code>poweroff</code>, or when unreachable by both SSH and UART.</li>
+</ul>
+
+<h2>Dec 13: counter verified on silicon</h2>
+<pre><code># via thinkpad: ssh root@192.168.1.233 'devmem2 0x60020000 w'
+0x60020000 -> 0x3F, 0x40, 0x41, 0x42, 0x43   (one per second — the counter!)
+0x6002000C -> free-running (heartbeat, changes every read)
+0x60030000 -> 0xCAFEBABE                      (debug signature; design IS loaded)
+0x60030004 -> 0xCAFEBABE
+0x60030FF0 -> 0xCAFEBABE</code></pre>
+<p>Reads of <code>0x60020000</code> when the loaded fabric has <i>no</i> slave there (stock design) hang the CPU instead: no RVALID ever, no error, no timeout.</p>
+
+<h2>Hard-won lessons (chain of logic)</h2>
+<ol>
+<li><b>Verify the artifact, not the source.</b> The Libero flow re-opened the last saved project instead of regenerating from the edited Tcls, so two days of "fixes" never entered the build. Positive check: grep the synthesis log for your module name. If it isn't there, it isn't in the chip.</li>
+<li><b>Two hypotheses that predict the same symptom need a new observable.</b> "Design not loaded" and "slave RTL bug" both wedge the bus. The debug signature block was the new observable that separated them (it answers no matter what, and its value is recognisable: <code>0xCAFEBABE</code>).</li>
+<li><b>Negative evidence is only as strong as your pattern.</b> The "no address parameters" conclusion came from grepping the wrong vocabulary (<code>address.*segment</code> vs. the literal <code>START_ADDR</code>). Also: verify that an <i>out-of-range</i> address does <i>not</i> answer before trusting an in-range answer — stale/aliased spaces answer too, with plausible-looking junk (<code>0x15062901</code> once looked convincing).</li>
+<li><b>The difference between a working peripheral and a hung machine is one unanswered handshake.</b> In software an unresponsive server yields a timeout; on an AXI bus it yields a silently frozen CPU. Always answer.</li>
+<li><b>Isolate with the cheapest known-good neighbour.</b> Reading the DMA controller's 32-bit register (<code>0x60010000</code>, returned <code>0x00020064</code>) proved 32-bit fabric access worked and localised the fault to the counter logic — no rebuild needed.</li>
+<li><b>Wrong-address reads are worse than faults.</b> The <code>0x2xxxxxxx</code> reads returned stable-looking values from aliased memory, producing a false "counter frozen / clock dead" model for days. Confirm the address map (identity through FIC0) before interpreting data.</li>
+</ol>
+
+<p><b>Session log has moved</b> to its own page: <a href="session-log.html">session-log.html</a> (work journal + current state). This chapter keeps the established facts, commands, and cautions — the reference material.</p>
+
+<div class="nav">
+<a href="ch07-linux-side.html">← Chapter 7</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="index.html">Index →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+</body>
+</html>

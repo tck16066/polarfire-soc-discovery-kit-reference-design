@@ -1,0 +1,30 @@
+:root{--fg:#1a1a2e;--muted:#5a5a72;--accent:#0f4c81;--accent2:#e8f0f8;--border:#d8dce6;--card:#ffffff;--bg:#f4f6fa;--code:#f0f2f7;--warn:#8a5a00;--warnbg:#fff6e0;--ok:#1d6b3a;--okbg:#e8f5ec}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);margin:0;line-height:1.55}
+.wrap{max-width:880px;margin:0 auto;padding:2rem 1.25rem 4rem}
+h1{font-size:1.6rem;margin:0 0 .25rem}
+h2{font-size:1.2rem;margin:1.8rem 0 .6rem;color:var(--accent);border-bottom:1px solid var(--border);padding-bottom:.3rem}
+h3{font-size:1.05rem;margin:1.3rem 0 .4rem}
+.sub{color:var(--muted);margin:0 0 1.5rem}
+p{margin:.6rem 0}
+a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code);padding:.1rem .35rem;border-radius:4px}
+pre{background:var(--code);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;font-size:.85rem;line-height:1.45}
+pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;margin:.8rem 0;font-size:.9rem}
+th,td{border:1px solid var(--border);padding:.4rem .6rem;text-align:left}
+th{background:var(--accent2);color:var(--accent)}
+tr:nth-child(even) td{background:#fafbfd}
+.fact{background:var(--okbg);border-left:4px solid var(--ok);border-radius:6px;padding:.7rem 1rem;margin:.8rem 0;font-size:.94rem}
+.fact b{color:var(--ok)}
+.hyp{background:var(--warnbg);border-left:4px solid var(--warn);border-radius:6px;padding:.7rem 1rem;margin:.8rem 0;font-size:.94rem}
+.hyp b{color:var(--warn)}
+.q{background:var(--accent2);border-left:4px solid var(--accent);border-radius:6px;padding:.7rem 1rem;margin:.8rem 0;font-size:.94rem}
+.q b{color:var(--accent)}
+.nav{display:flex;justify-content:space-between;align-items:center;margin:2rem 0 0;font-size:.92rem}
+.nav a{text-decoration:none;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:.5rem .9rem}
+.nav a:hover{border-color:var(--accent)}
+.nav .home{margin:0 auto;background:var(--accent2);border-color:var(--accent);color:var(--accent);font-weight:600}
+.top{margin-top:1.5rem}
+.top a{text-decoration:none;color:var(--muted);font-size:.9rem}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px solid var(--border);padding-top:1rem}

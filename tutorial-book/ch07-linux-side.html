@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 7 — The Linux Side (Next Steps) — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 7 — The Linux Side (Next Steps)</h1>
+<p class="sub">How the hardware map becomes something a driver can touch, and what the remaining investigation looks like.</p>
+
+<h2>The two maps must agree</h2>
+<p>We now know the <b>hardware</b> decode map (interconnect <code>SLAVE*_START_ADDR</code>/<code>END_ADDR</code> parameters, <a href="ch05-address-map.html">Chapter 5</a>). For Linux to reach the counter, the <b>same physical address</b> must also appear in the <b>device tree</b> as a <code>reg</code> entry under the right bus node. If they disagree, the driver's <code>ioremap()</code> points at nothing and reads/writes fault or return garbage.</p>
+
+<h2>Verified: the live device tree (December 5, 2026)</h2>
+<p>Board powered on and inspected. The FIC0 fabric space appears under <code>/proc/device-tree/fabric-bus@40000000/</code>:</p>
+
+<table>
+<tr><th>Device tree node</th><th>reg (physical address)</th><th>compatible</th><th>Matches FIC0 slave</th></tr>
+<tr><td><code>dma-controller@60010000</code></td><td><code>0x60010000</code>, size <code>0x1000</code> (4 KiB)</td><td><code>microchip,mpfs-fpga-dma</code></td><td><b>Slave 0</b> ✓ (0x60010000–0x6001ffff)</td></tr>
+<tr><td><code>uio@60000000</code></td><td><code>0x60000000</code>, size <code>0x1000</code> (4 KiB)</td><td><code>generic-uio</code></td><td><b>Slave 1</b> ✓ (0x60000000–0x60000fff)</td></tr>
+</table>
+
+<p>The UIO node is named <code>fpga_lsram</code> (<code>linux,uio-name</code> property), confirming it's the MSS_LSRAM exposed via the UIO (Userspace I/O) framework rather than a dedicated driver.</p>
+
+<h3>Device tree source</h3>
+<p>The device tree source lives in the Microchip Linux kernel tree:</p>
+<ul>
+<li><b>Repo:</b> <code>https://github.com/linux4microchip/linux</code></li>
+<li><b>Branch:</b> <code>linux-6.18-mchp</code> (kernel 6.18.17)</li>
+<li><b>Files:</b>
+  <ul>
+  <li><a href="kernel-dts/arch/riscv/boot/dts/microchip/mpfs-disco-kit.dts"><code>arch/riscv/boot/dts/microchip/mpfs-disco-kit.dts</code></a> — board-level .dts (includes the fabric .dtsi)</li>
+  <li><a href="kernel-dts/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi"><code>arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi</code></a> — fabric bus nodes (FIC0/FIC1/FIC3 address ranges, DMA, LSRAM, PWM, UART, I2C)</li>
+  </ul>
+</li>
+</ul>
+
+<p>Key excerpt from <a href="kernel-dts/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi#L9"><code>mpfs-disco-kit-fabric.dtsi:9–64</code></a>:</p>
+<pre><code>fabric-bus@40000000 {
+    compatible = "simple-bus";
+    #address-cells = <2>;
+    #size-cells = <2>;
+    ranges = <0x0 0x40000000 0x0 0x40000000 0x0 0x20000000>, /* FIC3-FAB */
+    <0x0 0x60000000 0x0 0x60000000 0x0 0x20000000>, /* FIC0, LO */
+    <0x0 0xe0000000 0x0 0xe0000000 0x0 0x20000000>, /* FIC1, LO */
+    <0x20 0x0 0x20 0x0 0x10 0x0>, /* FIC0,HI */
+    <0x30 0x0 0x30 0x0 0x10 0x0>; /* FIC1,HI */
+    fpgadma: dma-controller@60010000 {
+        compatible = "microchip,mpfs-fpga-dma";
+        reg = <0x0 0x60010000 0x0 0x1000>;
+        interrupt-parent = <&plic>;
+        interrupts = <120>;
+        #dma-cells = <1>;
+        status = "disabled";
+    };
+    fpgalsram: uio@60000000 {
+        compatible = "generic-uio";
+        linux,uio-name = "fpga_lsram";
+        reg = <0x0 0x60000000 0x0 0x1000>;
+        status = "disabled";
+    };
+    /* ... pwm, uart, i2c ... */
+};</code></pre>
+
+<p><b>Note (verified Dec 18):</b> the DTSI source has <code>status = "disabled"</code> for both nodes, but the DTB that actually boots does not. We extracted the base DTB from the <code>fitImage</code> on the board: both nodes carry <code>status = "okay"</code> there, and no U-Boot overlay is applied at boot (the <code>design_overlays</code> hook runs only if <code>no_of_overlays</code> is set — it never is). So the disable&rarr;enable flip happens <b>inside the image build</b>, not at boot; the exact recipe step is unconfirmed, but the shipped artifact is unambiguous. When we add our counter node, set <code>status = "okay"</code> explicitly — do not assume the build flips anything for a node it has never seen. (Where the DT physically lives, and how to extract it: <a href="#where-dt-lives">below</a>.)</p>
+
+<h2>How to read and write device tree</h2>
+<p>Device tree is a hierarchical description of hardware, written in DTS (Device Tree Source) syntax. Think of it like a JSON structure for hardware: nodes represent devices or buses, properties describe their attributes, and the tree structure mirrors the physical bus hierarchy.</p>
+
+<h3>Anatomy of a device tree node</h3>
+<pre><code>fpgadma: dma-controller@60010000 {
+    compatible = "microchip,mpfs-fpga-dma";
+    reg = <0x0 0x60010000 0x0 0x1000>;
+    interrupt-parent = <&plic>;
+    interrupts = <120>;
+    #dma-cells = <1>;
+    status = "disabled";
+};</code></pre>
+
+<table>
+<tr><th>Part</th><th>Meaning</th></tr>
+<tr><td><code>fpgadma:</code></td><td><b>Label</b> — a name you can reference from other nodes (like <code>&amp;fpgadma</code>). Optional but useful.</td></tr>
+<tr><td><code>dma-controller@60010000</code></td><td><b>Node name</b> — the device type (<code>dma-controller</code>) and its address (<code>@60010000</code>). The <code>@</code> syntax means "this device lives at physical address 0x60010000".</td></tr>
+<tr><td><code>compatible = "microchip,mpfs-fpga-dma"</code></td><td><b>Driver match string</b> — Linux uses this to bind the right driver. Your counter's driver will have a <code>compatible</code> string like <code>"mycompany,counter"</code>, and the device tree node must match it.</td></tr>
+<tr><td><code>reg = &lt;0x0 0x60010000 0x0 0x1000&gt;</code></td><td><b>Register address and size</b> — the physical address (0x60010000) and size (0x1000 = 4 KiB). The <code>&lt;...&gt;</code> syntax is a cell array; the number of cells depends on the parent bus's <code>#address-cells</code> and <code>#size-cells</code> (here, 2+2 = 64-bit address and size).</td></tr>
+<tr><td><code>interrupt-parent = &lt;&amp;plic&gt;</code></td><td><b>Which interrupt controller</b> handles this device's interrupts. <code>&amp;plic</code> references another node by label.</td></tr>
+<tr><td><code>interrupts = &lt;120&gt;</code></td><td><b>Interrupt number</b> — the IRQ line this device uses (120 in this case).</td></tr>
+<tr><td><code>status = "disabled"</code></td><td><b>Enable/disable</b> — <code>"okay"</code> means Linux will probe this device; <code>"disabled"</code> means it's ignored. The build process flips these to <code>"okay"</code> for devices that exist in the hardware.</td></tr>
+</table>
+
+<h3>The bus hierarchy</h3>
+<p>Device tree mirrors the physical bus structure. The <code>fabric-bus@40000000</code> node is a <b>bus</b> (it has <code>compatible = "simple-bus"</code>), and its children (<code>dma-controller@60010000</code>, <code>uio@60000000</code>) are <b>devices</b> on that bus. The <code>ranges</code> property tells Linux how to translate addresses between the bus's address space and the CPU's address space:</p>
+
+<pre><code>fabric-bus@40000000 {
+    compatible = "simple-bus";
+    #address-cells = <2>;  /* Child addresses are 2 cells (64-bit) */
+    #size-cells = <2>;     /* Child sizes are 2 cells (64-bit) */
+    ranges = <0x0 0x60000000 0x0 0x60000000 0x0 0x20000000>;
+    /*        ^CPU addr  ^bus addr      ^size */
+    /* This means: CPU address 0x60000000 maps to bus address 0x60000000, size 0x20000000 (512 MiB) */
+    fpgadma: dma-controller@60010000 {
+        reg = <0x0 0x60010000 0x0 0x1000>;
+        /* This is a bus address; Linux translates it via ranges to CPU address 0x60010000 */
+    };
+};</code></pre>
+
+<p>In this design, the CPU address and bus address are the same (identity mapping), so <code>reg = &lt;0x0 0x60010000 ...&gt;</code> means the CPU accesses the DMA controller at physical address 0x60010000.</p>
+
+<h3>Adding your counter node</h3>
+<p>The counter lives at slave port 2, range <code>0x60020000&ndash;0x60020470</code> (hardware side is done). The node you add under <code>fabric-bus@40000000</code>:</p>
+
+<pre><code>counter@60020000 {
+    compatible = "mycompany,counter";
+    reg = &lt;0x0 0x60020000 0x0 0x470&gt;;  /* address, size — match the hardware range */
+    status = "okay";
+};</code></pre>
+<p><b>Note the size.</b> The hardware decodes only <code>0x470</code> bytes on that slave port. If the <code>reg</code> claims a full 4&nbsp;KiB, the driver is licensed to touch addresses the fabric does not answer &mdash; and an unanswered AXI access hangs the CPU (Ch&nbsp;9). Claim exactly what the hardware decodes. If you widen the hardware range later, widen <code>reg</code> with it.</p>
+
+<p>Then your Linux driver's <code>platform_driver</code> will match on <code>"mycompany,counter"</code>, and its probe function will call <code>ioremap()</code> on the <code>reg</code> address to get a kernel virtual address for reading/writing the counter registers.</p>
+
+<h3>Editing the DT: two approaches</h3>
+<ol>
+<li><b>Edit the source directly:</b> Modify <a href="kernel-dts/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi"><code>mpfs-disco-kit-fabric.dtsi</code></a> in the kernel tree, rebuild the kernel/DTB, and flash. This is the "proper" way for a permanent change.</li>
+<li><b>Use a device tree overlay:</b> Write a <code>.dtbo</code> (overlay blob) that adds/overrides nodes at boot time, without rebuilding the kernel. See <a href="https://github.com/polarfire-soc/polarfire-soc-linux-examples/tree/main/dt-overlays">polarfire-soc-linux-examples/dt-overlays</a> for the workflow. Better for experimentation.</li>
+</ol>
+
+<div class="fact"><b>Key takeaway:</b> the device tree is how Linux knows what hardware exists and where it lives. Every FPGA peripheral you add must have a matching DT node, or Linux won't know to probe it. The <code>compatible</code> string is the bridge between hardware (DT) and software (driver).</div>
+
+<div class="fact"><b>Key finding:</b> the hardware map and software map <b>agree exactly</b>. The device tree <code>reg</code> properties match the FIC0 interconnect's <code>SLAVE*_START_ADDR</code>/<code>END_ADDR</code> ranges. Slave 2 (<code>0x60020000&ndash;0x60020470</code>) had no device tree node &mdash; it was the spare. <b>Since Dec 13 the spare is our counter</b>, so that node is the one you will add. A missing node is not a fault: Linux simply does not know the device exists, and no driver ever probes.</div>
+
+<p><b>What this means for the counter</b> (hardware side already done, so what remains is entirely yours):</p>
+<ol>
+<li><s>Assign the address range in the FIC0 interconnect parameters</s> &mdash; done: slave 2, <code>0x60020000&ndash;0x60020470</code>.</li>
+<li>Add a device tree node under <code>fabric-bus@40000000</code> with matching <code>reg</code> and a <code>compatible</code> string (e.g. <code>"mycompany,counter"</code>).</li>
+<li>Write a platform driver matched by that <code>compatible</code> string.</li>
+</ol>
+
+<h2 id="where-dt-lives">Where the device tree physically lives (and how a change reaches the board)</h2>
+<p>Everything above is about the <i>contents</i> of the device tree. This section is about <i>where the bytes live</i> — because "edit the .dts and rebuild" is only half the story, and the other half is where the surprises are. All of it was read directly off the board and the build machine on Dec 18, 2026.</p>
+
+<div class="fact"><b>The boot chain, end to end.</b> HSS &rarr; U-Boot (p2) &rarr; <code>boot.scr</code> on p1 &rarr; <code>load mmc 0:1 ... fitImage</code> &rarr; <code>bootm</code> &rarr; kernel + <b>base DTB</b>. The <code>fitImage</code> is a FIT image — a flattened device tree whose <code>images</code> hold the compressed kernel (<code>kernel-1</code>, gzip) and the base device tree blob (<code>fdt-mpfs-disco-kit.dtb</code>), selected by its <code>configurations</code> node. There is no separate <code>.dtb</code> file anywhere on the card: <b>the device tree is inside the kernel image container</b>. Part p1 holds exactly three files — <code>boot.scr</code> (291&nbsp;B), <code>fitImage</code> (6,179,748&nbsp;B), <code>uboot.env</code> (8,192&nbsp;B) — and the FIT is the only place the DT exists.</div>
+
+<h3>Reading the DT out of the FIT (the technique)</h3>
+<p>The board has no <code>dumpimage</code>/<code>mkimage</code> (the U-Boot tools), but you do not need them to <i>read</i> the DTB: a FIT is itself an FDT, and an embedded DTB starts with the same magic <code>0xd00dfeed</code>. Scan for the magic, read <code>total_size</code> from the header at offset&nbsp;+4, cut those bytes out, decompile:</p>
+<pre><code># find the embedded blob(s): offset + total_size of each magic hit
+python3 - &lt;&lt;'EOF'
+import struct
+data = open("fitImage","rb").read()
+i = data.find(b"\xd0\x0d\xfe\xed")
+while i != -1:
+    print(i, struct.unpack(">I", data[i+4:i+8])[0])
+    i = data.find(b"\xd0\x0d\xfe\xed", i+1)
+EOF
+# first hit (offset 0) = the FIT itself; second (~6.1 MB, 22,767 B) = the base DTB
+dd if=fitImage bs=1 skip=6155060 count=22767 of=base.dtb
+dtc -I dtb -O dts base.dtb | less</code></pre>
+<p>(Offset and size are build-specific — always read them from the header, never hard-code them. The first magic hit is the FIT header; the second is the payload.)</p>
+
+<h3>What the base DTB actually contains (verified Dec 18)</h3>
+<ul>
+<li><code>fabric-bus@40000000</code> and <code>fabric-bus@22000000</code> sit at the <b>root</b> of the tree (not under <code>/soc</code>), with the ranges quoted above. The FIC0-LO range is <code>0x60000000 &rarr; 0x60000000</code>, size <code>0x20000000</code> — identity, 512&nbsp;MiB, covering the whole <code>0x600xxxxx</code> fabric window, which is where <code>0x60020000</code> lives.</li>
+<li>Its children are exactly the five stock ones — <code>pwm@40000000</code>, <code>serial@40000300</code>, <code>i2c@40000200</code>, <code>dma-controller@60010000</code> (label <code>fpgadma</code>), <code>uio@60000000</code> (label <code>fpgalsram</code>) — all <code>status = "okay"</code>.</li>
+<li><b>No <code>counter@60020000</code> node.</b> The gap, confirmed against the shipped image — not just the source tree.</li>
+<li>The labeled children carry phandles (0x3e&ndash;0x42); <code>fabric-bus@40000000</code> itself has <b>no label and no phandle</b> — which decides how an overlay must target it (below).</li>
+</ul>
+
+<h3>Where you would edit it, permanently</h3>
+<p>The source of the shipped DTB, on the build machine (yocto kernel tree, verified Dec 18):</p>
+<pre><code>arch/riscv/boot/dts/microchip/mpfs-disco-kit.dts          # line 7:  #include "mpfs-disco-kit-fabric.dtsi"
+arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@40000000 { ... }</code></pre>
+<p>(Upstream: <a href="https://github.com/linux4microchip/linux/blob/linux-6.18-mchp/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi">linux4microchip/linux @ linux-6.18-mchp</a>.) The counter node belongs in <code>mpfs-disco-kit-fabric.dtsi</code>, inside <code>fabric-bus@40000000</code> — with <code>status = "okay"</code> explicit, per the note above.</p>
+
+<h3>Getting a change onto the board: the two routes, concretely</h3>
+<table>
+<tr><th></th><th>Runtime overlay (learning loop)</th><th>Permanent (shipped image)</th></tr>
+<tr><td><b>How</b></td><td>compile a <code>.dtbo</code>, copy it into configfs</td><td>edit <code>mpfs-disco-kit-fabric.dtsi</code>, rebuild, repack/redeploy <code>fitImage</code>, copy to p1, reboot</td></tr>
+<tr><td><b>Support</b></td><td>verified enabled: <code>CONFIG_OF_OVERLAY=y</code>, <code>CONFIG_OF_CONFIGFS=y</code>; configfs is already mounted on this image and <code>/sys/kernel/config/device-tree/overlays/</code> exists, empty</td><td><code>mkimage</code>/<code>dumpimage</code> are <b>not on the board</b> — repacking happens in the build flow (yocto deploy, or U-Boot tools on a build machine)</td></tr>
+<tr><td><b>Target</b></td><td><b>must be <code>target-path</code></b> — <code>fabric-bus@40000000</code> has no label/phandle, so <code>target = &lt;&amp;label&gt;</code> has nothing to bind to</td><td>plain source edit; the build's <code>dtc</code> run assigns phandles</td></tr>
+<tr><td><b>Persistence</b></td><td>none — gone at reboot; removable live with <code>rmdir</code></td><td>permanent — it is the shipped tree</td></tr>
+</table>
+
+<p>The runtime recipe, complete:</p>
+<pre><code># overlay source — note target-path, NOT a phandle
+/dts-v1/;
+/plugin/;
+/ {
+    fragment@0 {
+        target-path = "/fabric-bus@40000000";
+        __overlay__ {
+            counter@60020000 {
+                compatible = "mycompany,counter";
+                reg = &lt;0x0 0x60020000 0x0 0x470&gt;;
+                status = "okay";
+            };
+        };
+    };
+};
+
+# compile (-@ assigns the phandles the overlay machinery expects)
+dtc -@ -O dtb -o counter-overlay.dtbo counter-overlay.dts
+
+# apply (configfs is already mounted on this image — verified)
+mkdir /sys/kernel/config/device-tree/overlays/counter
+cp counter-overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/
+
+# the platform device should now appear (DT devices are named &lt;unit-address&gt;.&lt;node-name&gt;)
+ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.counter
+
+# remove
+rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
+<p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch12-ip-reality-platform-bus.html#binding">Ch 12, "How the match actually happens"</a>.</p>
+
+<div class="hyp"><b>Expected, not yet executed:</b> the overlay recipe is designed against a verified-enabled kernel config, but the apply + resulting <code>60020000.counter</code> device has not been run on this board image yet. Treat the <code>ls</code> output above as the test to run, not a result already in hand.</div>
+
+<p class="src">Verified Dec 18, 2026 against: <code>fitImage</code> on the board (FIT parsed; base DTB extracted and decompiled), the live <code>/proc/device-tree</code> and <code>/sys/bus/platform/devices/</code>, p1 (<code>boot.scr</code>, <code>uboot.env</code>), the board's kernel config, and the yocto kernel source on the build machine.</p>
+
+<h2>Where the integration question landed</h2>
+<p>Both items that used to be queued are now answered on the hardware side: the node goes under <code>fabric-bus@40000000</code> with <code>compatible</code> + <code>reg</code>, and the integration mechanism is the <code>sd_instantiate_component</code> + <code>sd_connect_pins</code> + <code>SLAVE*_START_ADDR</code> trio described in Ch&nbsp;4/5/11/13. What remains is writing it down (DT) and writing the driver.</p>
+
+<h2>What the driver will look like (sketch, not yet designed)</h2>
+<ul>
+<li>A <b>platform driver</b> matched by <code>compatible</code> string from the device tree.</li>
+<li>Probe: <code>devm_ioremap_resource()</code> (or <code>devm_platform_ioremap_resource()</code>) to map the register block.</li>
+<li>Read COUNTER with <code>readl()</code>; poll or wait for the 1 Hz tick.</li>
+<li>Write BASE with <code>writel()</code>; stage 3 adds error detection.</li>
+<li>Stage 3: a rejected write must surface as an AXI error response (<code>BRESP</code> ≠ OKAY) from the fabric. The question to answer when we get there: how does that error propagate on this platform — as an AXI SLVERR/DECERR reaching the CPU (which on RISC-V typically manifests as a bus error/exception, not a clean errno), or via some interconnect error-reporting path? The driver's job is to translate whatever mechanism exists into an appropriate Linux error for its caller.</li>
+</ul>
+
+<div class="hyp"><b>Caution:</b> the exact error-propagation mechanism (AXI response → CPU exception vs. interconnect error interrupt vs. driver-visible status) is <b>not yet designed or verified</b>. Do not assume <code>writel()</code> "returns an error" — on most SoCs it does not; the failure mode is architecture-specific. This is a genuine open engineering question for stage 3, and a good one to resolve with Microchip docs when we reach it.</div>
+
+<h2>Build/flash pipeline (now exercised end to end)</h2>
+<p>As of Dec 13 the whole pipeline has been run and the counter observed from Linux: edit the Libero design (Tcl scripts) &rarr; <b>fresh</b> project generation &rarr; synthesize &rarr; place-and-route &rarr; export a programming <code>.job</code> &rarr; flash with FPExpress on the thinkpad &rarr; the board reboots into the new design &rarr; read registers with <code>devmem2</code> (or later, the driver). Two traps that cost days &mdash; a silently re-used project and a forgotten HDL import &mdash; are documented in <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch&nbsp;11</a>.</p>
+
+<h2>Open questions register</h2>
+<table>
+<tr><th>#</th><th>Question</th><th>Status</th></tr>
+<tr><td>1</td><td>Where does the FIC0 address decode live?</td><td><b>Resolved Dec 5</b> — interconnect core parameters (<a href="ch05-address-map.html">Ch 5</a>)</td></tr>
+<tr><td>2</td><td>How does the running Linux describe the FIC0 space?</td><td><b>Resolved Dec 5</b> — <code>fabric-bus@40000000</code> node; hardware/software maps agree exactly</td></tr>
+<tr><td>3</td><td>Which slave port / address range for the counter?</td><td><b>Resolved Dec 13</b> — slave 2, <code>0x60020000&ndash;0x60020470</code></td></tr>
+<tr><td>4</td><td>AXI4 vs. AXI4-Lite for the counter?</td><td><b>Resolved Dec 13</b> — full AXI4, burst-capable (<a href="ch09-axi-slave-protocol.html">Ch 9</a>)</td></tr>
+<tr><td>5</td><td>How do AXI write errors propagate to Linux on this platform?</td><td>Open — stage 3 design question</td></tr>
+<tr><td>6</td><td>What are MSS_LSRAM's extra 16 bits (80 vs 64)?</td><td>Open — check IP docs (<a href="ch06-mss-lsram.html">Ch 6</a>)</td></tr>
+<tr><td>7</td><td>Is the MSS-side AHB-Lite path to MSS_LSRAM wired in this design?</td><td>Open — check <code>MSS_WRAPPER.tcl</code></td></tr>
+<tr><td>8</td><td>Where does the device tree physically live, and how does a change reach the board?</td><td><b>Resolved Dec 18</b> — inside the <code>fitImage</code> on p1; base DTB verified (five stock fabric children, no counter node); two application routes documented in <a href="#where-dt-lives">"Where the device tree physically lives"</a></td></tr>
+</table>
+
+<div class="nav">
+<a href="ch06-mss-lsram.html">← Chapter 6</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch08-facts-commands.html">Chapter 8: Facts &amp; Commands →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

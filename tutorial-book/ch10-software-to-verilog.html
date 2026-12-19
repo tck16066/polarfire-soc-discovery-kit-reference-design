@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 10 — From Software to Verilog — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 10 — From Software to Verilog</h1>
+<p class="sub">The conceptual bridge: you have written C, drivers, and Linux code for years. Verilog is not a new language to learn — it is a different <i>kind</i> of description. This chapter is the bridge.</p>
+
+<h2>The one-sentence version</h2>
+<div class="fact"><b>In software you write a sequence of instructions for a machine to execute. In Verilog you describe a circuit that is permanently alive, and the "code" is the wiring diagram.</b> There is no program counter, no "next line," no sequential execution. When the Verilog sim is "running," nothing is running — the circuit simply <i>is</i>, and the clock edges are what make it change.</div>
+
+<h2>What you already know that transfers directly</h2>
+<p>Most of your instincts are correct. The ones that transfer:</p>
+<ul>
+<li><b>Typed widths matter.</b> <code>uint32_t</code> is 32 bits; <code>logic [31:0]</code> is 32 bits. Same concept, same syntax discipline.</li>
+<li><b>Registers hold state.</b> A C <code>static</code> variable persists across calls; a Verilog <code>reg</code> (inside an <code>always</code> block) persists across clock edges. Same idea.</li>
+<li><b>Modules have interfaces.</b> A C function has a signature; a Verilog module has ports. Same idea — except the "signature" is a physical connector, not a calling convention.</li>
+<li><b>Composition.</b> You call functions from functions; you instantiate modules inside modules. The SmartDesign you have been reading (<code>FIC_0_PERIPHERALS.tcl</code>) is exactly this: a picture of modules wired together.</li>
+</ul>
+
+<h2>What is genuinely new — the three things that bite</h2>
+
+<h3>1. There is no "statement execution"</h3>
+<p>In C, <code>x = x + 1;</code> is an instruction: fetch, decode, execute, retire. In Verilog, that same line inside an <code>always @(posedge clk)</code> block means: <b>connect a 32-bit adder to a 32-bit register whose input feeds back through the adder, and clock the register.</b> The hardware exists whether or not anything is "running." On every clock edge, the new value is latched.</p>
+
+<pre><code>// C: this is a sequence of instructions
+counter = counter + 1;  // executes once, then moves on
+
+// Verilog: this is a circuit that updates every clock edge
+always @(posedge clk) begin
+    counter &lt;= counter + 1;  // a real adder + register, forever
+end</code></pre>
+
+<p>The <code>&lt;=</code> (non-blocking assignment) is not "assignment then continue" — it means "schedule this update for the end of the current time step." It exists so that multiple always blocks can update simultaneously without race conditions. In practice: <b>use <code>&lt;=</code> inside <code>always @(posedge clk)</code>, and <code>=</code> inside <code>always @*</code> (combinational).</b> That is the whole rule.</p>
+
+<h3>2. The clock is not a loop — it is the universe</h3>
+<p>In software, a clock is something you poll or sleep against. In hardware, the clock <b>is</b> the passage of time for your logic. Nothing happens between edges. Your counter increments on the rising edge of <code>FIC_0_CLK</code> — period. There is no "while(1)" and no "wait."</p>
+
+<div class="fact"><b>FIC_0_CLK is 125 MHz.</b> Confirmed from <code>repo/script_support/components/PF_CCC_C0.tcl</code>: <code>GL0_0_OUT_FREQ:125</code>, <code>GL0_0_FABCLK_USED:true</code>, <code>GL0_0_DIV:10</code>. The 50 MHz board reference clock goes through the fabric PLL (×25) to produce 125 MHz. This is the clock that feeds the FIC0 crossbar and every fabric peripheral — including your counter.</div>
+
+<p>"Increment every second" therefore means: count 125,000,000 clock edges, then increment. That is a 27-bit counter (2<sup>27</sup> = 134,217,728 &gt; 125,000,000). You will write that divider in Stage 1.</p>
+
+<h3>3. Everything is parallel — there is no "then"</h3>
+<p>In C, statements execute in order: A, then B, then C. In Verilog, every <code>always</code> block runs <b>concurrently</b>. If you have three always blocks, they all fire on the same clock edge, simultaneously. There is no "first this, then that" unless you build a state machine that explicitly sequences it.</p>
+
+<div class="diagram">Software:  A → B → C → D        (sequential, one at a time)
+
+Verilog:   ┌─ always block A ─┐
+           ├─ always block B ─┤  all fire on the same clock edge
+           ├─ always block C ─┤  simultaneously
+           └─ always block D ─┘  (parallel, independent)</div>
+
+<p>This is why the AXI protocol (Chapter 9) has <b>five independent channels</b> — read address, read data, write address, write data, write response. They are not "steps." They are five parallel conversations that happen to share the same clock. Your Verilog must handle each one independently.</p>
+
+<h2>The Verilog you will actually write — a preview</h2>
+<p>Here is the smallest possible piece of your counter, so you can see the shape of it. This is <b>not</b> the full design — it is the "register that holds a value and updates on a clock edge" primitive:</p>
+
+<pre><code>// A 32-bit register that increments every clock edge
+module counter_reg (
+    input  wire        clk,       // 125 MHz from FIC_0_CLK
+    input  wire        rst_n,     // active-low reset from ARESETN
+    input  wire        enable,    // count only when 1 (the 1 Hz divider says when)
+    output reg  [31:0] value      // the register software reads
+);
+
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n)
+        value &lt;= 32'h0;          // reset: clear to zero
+    else if (enable)
+        value &lt;= value + 1;      // increment on enabled clock edges
+end
+
+endmodule</code></pre>
+
+<p>Read it line by line against the C equivalent and notice: there is no <code>main()</code>, no function call, no loop. There is a <b>module</b> (a circuit with ports), a <b>clock</b> (the thing that makes time pass), a <b>reset</b> (the thing that puts it in a known state), and an <b>always block</b> (the circuit that updates on every edge). That is the entire paradigm.</p>
+
+<h2>How this maps to what you have already seen</h2>
+<table>
+<tr><th>What you know</th><th>What it is in Verilog terms</th></tr>
+<tr><td>The SmartDesign crossbar (<code>CoreAXI4INTERCONNECT</code>)</td><td>A pre-built Verilog module you instantiate — you do not write it, but it <i>is</i> Verilog inside</td></tr>
+<tr><td><code>FIC_0_PERIPHERALS.tcl</code></td><td>A text dump of a SmartDesign picture: which modules are instantiated and how their ports are connected</td></tr>
+<tr><td><code>FIC_0_CLK</code> → <code>ACLK</code> fan-out (Chapter 4)</td><td>A clock net: one clock signal wired to multiple modules' clock inputs</td></tr>
+<tr><td><code>ARESETN</code> (active-low reset)</td><td>The <code>rst_n</code> input in the preview above — puts all registers in a known state at power-up</td></tr>
+<tr><td>AXI4 channels (Chapter 9)</td><td>Five parallel always-block conversations, each with its own VALID/READY handshake</td></tr>
+<tr><td>The counter register at offset <code>0x00</code></td><td>A 32-bit <code>reg</code> that the AXI read channel returns when <code>ARADDR</code> matches</td></tr>
+</table>
+
+<h2>The mental model shift — stated plainly</h2>
+<div class="fact"><b>You are not writing instructions. You are drawing a circuit on paper, and the paper is alive.</b> Every wire, every register, every adder you describe exists simultaneously. The clock is what makes it "do" something. Your job is to describe the right circuit — one that, when the clock ticks, produces the behavior you want.</div>
+
+<p>This is why the teaching protocol in Chapter 1 says "explain what a proposed command is meant to discover, and why it matters, before asking for it to be run." In hardware, you cannot "run and see" — you must <b>reason about the circuit first</b>, then verify it matches your intent. The same discipline applies to the Verilog: think about what the circuit does on every clock edge, then write it.</p>
+
+<h2>Next steps</h2>
+<ul>
+<li><b>Stage 1:</b> <s>Write the full AXI4 slave + counter register</s> — done (full AXI4, burst-capable; see Ch 9/13/14). Chapter 9 has the protocol; this chapter has the paradigm.</li>
+<li><b>Stage 2:</b> Add the writable base register</li>
+<li><b>Stage 3:</b> Add the DIP-switch-gated write logic</li>
+<li><b>Integration:</b> Wrap in SmartDesign, claim a slave port, update the device tree, write the Linux driver</li>
+</ul>
+
+<div class="nav">
+<a href="ch09-axi-slave-protocol.html">← Chapter 9</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch11-smartdesign-to-bitstream.html">Chapter 11: From SmartDesign to Bitstream →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

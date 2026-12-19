@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 14 — Testing: What, Why, How — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+.pass{color:#2ea043;font-weight:600}
+.fail{color:#f85149;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 14 — Testing: What, Why, How</h1>
+<p class="sub">Why we simulate before hardware, what our testbench actually checks, and the two real bugs it caught.</p>
+
+<h2>Why test at all?</h2>
+<p>The counter is a few hundred lines of Verilog that will become part of a bitstream running on a board we can't easily debug. If the AXI slave has a protocol bug — say, it doesn't echo the <a href="glossary.html#axi">ID</a> correctly, or it ignores <code>WSTRB</code> — the failure mode on hardware is nasty: the bus hangs, Linux times out, and you're left staring at a dead board with no idea whether the bug is in your Verilog, the interconnect wiring, the <a href="glossary.html#device-tree">device tree</a>, or the driver.</p>
+
+<p>Simulation collapses that uncertainty <em>before</em> the bitstream exists. We run the Verilog through <a href="glossary.html#iverilog">Icarus Verilog</a> with a <a href="glossary.html#testbench">testbench</a> that plays the role of the AXI master, and we assert the exact behavior we expect. If a test fails, the bug is in the Verilog — full stop. No board, no bitstream, no ambiguity.</p>
+
+<div class="fact"><b>The payoff, concretely:</b> tonight's full-AXI4 rewrite had <b>two bugs</b>, and the testbench caught <em>both</em> before we ever tried to integrate. Details below. Without the tests, we'd have found them on the board — where debugging is hours instead of seconds.</div>
+
+<h2>What we test: the three layers</h2>
+<p>Testing a hardware design isn't one activity, it's three, each catching different classes of bug:</p>
+
+<table>
+<tr><th>Layer</th><th>Tool</th><th>What it catches</th><th>What it can't catch</th></tr>
+<tr>
+<td><b>1. Syntax / lint</b></td>
+<td><code>iverilog -t null -Wall</code></td>
+<td>Typos, undeclared signals, width mismatches, <code>default_nettype</code> violations, implicit wires</td>
+<td>Anything that's syntactically valid but semantically wrong</td>
+</tr>
+<tr>
+<td><b>2. Simulation</b></td>
+<td><code>iverilog</code> + <code>vvp</code> (testbench)</td>
+<td>Protocol violations, wrong register behavior, race conditions, multi-driven nets, handshake errors</td>
+<td>Timing at real clock speeds, place-and-route effects, silicon quirks</td>
+</tr>
+<tr>
+<td><b>3. Synthesis</b></td>
+<td><code>yosys synth</code></td>
+<td>Non-synthesizable constructs (delays, initial blocks in logic), inferred latches, oversized combinational loops</td>
+<td>Functional correctness (synthesis doesn't run the design)</td>
+</tr>
+</table>
+
+<p>All three run in seconds on the <a href="glossary.html#xeon">Xeon</a> — no board required. That's the point: <b>fail fast, cheap, and offline</b>.</p>
+
+<h2>How: the testbench</h2>
+<p>A testbench is Verilog that instantiates the design under test (DUT) and drives its inputs while checking its outputs. Unlike real hardware, there's no physical master — the testbench <em>is</em> the AXI master. It toggles <code>ARVALID</code>/<code>AWVALID</code>/<code>WVALID</code>, waits for the DUT's <code>READY</code> responses, and asserts the results.</p>
+
+<h3>The harness structure</h3>
+<div class="diagram">┌─────────────────────────────────────────────────────────┐
+│                    counter_axi_slave_tb                  │
+│                                                          │
+│   clock gen          DUT (counter_axi_slave)             │
+│   ┌──────┐          ┌──────────────────────┐            │
+│   │ 125  │──ACLK───▶│                      │            │
+│   │ MHz  │          │   AXI4 slave logic   │            │
+│   │      │──ARESETn▶│   counter + base     │            │
+│   └──────┘          │   register file      │            │
+│                     └──────────┬───────────┘            │
+│                                │ AXI4 signals           │
+│   test tasks ◀─────────────────┤                        │
+│   (axi_read/                  │                        │
+│    axi_write)                  │                        │
+│                                ▼                        │
+│   assertions: PASS/FAIL, error count, $finish          │
+└─────────────────────────────────────────────────────────┘</div>
+
+<p>Two tasks do all the work:</p>
+<ul>
+<li><b><code>axi_read(id, addr, ...)</code></b> — drives a read transaction (single-beat INCR), waits for <code>RVALID</code>, captures <code>RDATA</code>, <code>RRESP</code>, <code>RID</code>, <code>RLAST</code>.</li>
+<li><b><code>axi_write(id, addr, data, strb, ...)</code></b> — drives a write transaction, waits for <code>BVALID</code>, captures <code>BRESP</code>, <code>BID</code>.</li>
+</ul>
+
+<p>Each test calls these tasks and compares the captured values against expectations, incrementing an <code>errors</code> counter on mismatch. At the end, <code>errors == 0</code> means PASS.</p>
+
+<h3>Running it</h3>
+<pre><code># Compile design + testbench into a simulator image
+iverilog -o counter_sim counter_axi_slave.v counter_axi_slave_tb.v
+
+# Run it
+vvp counter_sim</code></pre>
+
+<p>The full sequence we run on the Xeon (all three layers):</p>
+<pre><code># Layer 1: syntax + lint
+iverilog -t null -Wall counter_axi_slave.v
+
+# Layer 2: simulation
+iverilog -o counter_sim counter_axi_slave.v counter_axi_slave_tb.v && vvp counter_sim
+
+# Layer 3: synthesis
+yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"</code></pre>
+
+<h2>The 7 tests</h2>
+<p>Our testbench verifies seven behaviors. Each targets a specific class of bug:</p>
+
+<table>
+<tr><th>#</th><th>Test</th><th>What it verifies</th><th>Bug class it would catch</th></tr>
+<tr><td>1</td><td>Reset behavior</td><td>COUNTER and BASE both read 0 after reset deassertion</td><td>Missing/broken reset; registers not initialized</td></tr>
+<tr><td>2</td><td>Base write/read</td><td>Write <code>0xDEADBEEF</code> to BASE, read it back</td><td>Write path broken; wrong address decode</td></tr>
+<tr><td>3</td><td>Counter write ignored</td><td>Write to COUNTER (0x00) returns OKAY but value unchanged</td><td>Read-only register accidentally writable</td></tr>
+<tr><td>4</td><td>Invalid address → SLVERR</td><td>Access offset 0x08 returns <code>SLVERR</code> on both read and write</td><td>Missing error response; bus would hang instead</td></tr>
+<tr><td>5</td><td>ID echo + RLAST</td><td><code>RID</code> echoes <code>ARID</code> (0xA5), <code>BID</code> echoes <code>AWID</code> (0x5A), <code>RLAST</code>=1</td><td>ID not echoed; burst/last signals wrong</td></tr>
+<tr><td>6</td><td>Byte strobes</td><td>Write with <code>WSTRB=0011</code> updates only bytes 0-1</td><td><code>WSTRB</code> ignored; multi-driven register</td></tr>
+<tr><td>7</td><td>Counter stability</td><td>Counter doesn't change over 1000 cycles (1 Hz confirmed)</td><td>Divider wrong; counter increments too fast</td></tr>
+<tr><td>8</td><td><b>Burst read</b> (<code>LEN=1</code>)</td><td>Two beats returned, addresses advancing, <code>RLAST</code> on beat 2 only</td><td>The bug that actually hung the board (see below)</td></tr>
+</table>
+
+<p>Current status on the Xeon: <span class="pass">ALL 8 PASS</span> (and the full burst testbench, 20+ assertions).</p>
+
+<h2>Two real bugs the tests caught</h2>
+<p>This isn't theoretical. Tonight's rewrite surfaced two genuine bugs, and the testbench found both:</p>
+
+<h3>Bug 1: multi-driven register (caught by Test 6)</h3>
+<p>When I rewrote the slave from AXI4-Lite to full AXI4, I added a new byte-strobed write block for <code>base</code> — but forgot to delete the <em>old</em> un-strobed block from the Lite version. The result: two <code>always</code> blocks driving the same <code>base</code> register. In Verilog that's a multi-driven net — illegal, and it produces unpredictable results.</p>
+
+<p>Test 6 (byte strobes) wrote <code>0x11223344</code> with <code>WSTRB=0011</code> and expected only the low two bytes to update. Instead it got <code>0x11223344</code> — <em>all</em> bytes written. That's the signature of the stale un-strobed block winning the race. The fix: delete the duplicate driver so exactly one block owns <code>base</code>.</p>
+
+<div class="fact"><b>Lesson:</b> a test that exercises a <em>specific protocol detail</em> (byte strobes) catches bugs that happy-path read/write tests miss entirely. Tests 1-4 would have passed with the multi-driven register. Only the strobe test exposed it.</div>
+
+<h3>Bug 2: wrong test expectation (caught by Test 6, again)</h3>
+<p>After fixing Bug 1, Test 6 <em>still</em> failed — but differently. It returned <code>0x00003344</code> instead of my expected <code>0x11223300</code>. I assumed the DUT was wrong. But tracing it: <code>0x11223344</code> with <code>WSTRB=0011</code> correctly writes bytes 0-1 (<code>0x44</code>, <code>0x33</code>) and leaves bytes 2-3 at zero → <code>0x00003344</code>. The DUT was right; <strong>my expected value had the byte order backwards</strong>.</p>
+
+<div class="hyp"><b>Caution:</b> when a test fails, suspect the test before the design. A failing assertion means "my expectation and the DUT disagree" — not "the DUT is wrong." Verify which one is correct by reasoning about the protocol, not by assuming. Here, the DUT's byte-strobe logic was correct and my mental model of little-endian byte lanes was inverted.</div>
+
+<h2 id="blind-spot">The most important testing lesson: the testbench shared the design's blind spot</h2>
+<p>Before the burst fix, the RTL answered only single-beat reads (<code>LEN==0</code>). It passed <b>all seven</b> of the original tests. We then flashed it, read <code>0x60020000</code> from Linux — and <b>the CPU hung</b>, because the interconnect delivers an ordinary 32-bit read as a two-beat burst (<a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>).</p>
+
+<div class="hyp" style="border-left-color:#a33"><b>Why the tests didn't catch it:</b> the testbench's <code>axi_read</code> task drove <b>single-beat transactions</b> — it encoded the same assumption as the RTL ("a register read is one beat"). A test suite can only catch bugs in behaviours it exercises. When the design and the test come from the same mental model, that model's errors are invisible to both. This is the hardware analogue of mocking a library based on your own misunderstanding of it: the mock and the code agree, and reality doesn't.</div>
+
+<p><b>The fix, in both places:</b> the slave now honours <code>AxLEN</code> (emits/consumes <code>LEN+1</code> beats and marks the last with <code>AxLAST</code>), and the testbench gained a burst task and Test&nbsp;8. <b>When a test suite has never failed on hardware, ask what transaction shape it never sends.</b></p>
+
+<h2>What testing can't do</h2>
+<p>Simulation is powerful but not complete. Be honest about the gaps:</p>
+<ul>
+<li><b>Real timing.</b> Icarus is a cycle-accurate <em>functional</em> simulator, not a timing simulator. It won't tell you whether the design meets 125 MHz after place-and-route. That's what Libero's static timing analysis is for.</li>
+<li><b>The interconnect.</b> Our testbench drives the counter directly. It does <em>not</em> exercise the FIC0 crossbar, the address decode at <code>0x60020000</code>, or the <b>64→32-bit width adaptation</b> that turns a CPU read into a multi-beat burst. Those only show up in the real build — and that is exactly where the burst bug lived.</li>
+<li><b>Silicon quirks.</b> Reset behavior, metastability, clock domain crossing — none of these show up in functional sim.</li>
+</ul>
+
+<p>So the testing pyramid for this project is:</p>
+<div class="diagram">        ┌─────────────┐
+        │ Board + Linux│   ← final truth, slowest, hardest to debug
+        │   driver     │
+        ├─────────────┤
+        │  Libero build │   ← timing, P&R, bitstream
+        │  (synth+P&R)  │
+        ├─────────────┤
+        │   yosys synth │   ← synthesizability, no latches
+        ├─────────────┤
+        │  iverilog sim │   ← protocol + register behavior
+        ├─────────────┤
+        │  iverilog lint │   ← syntax, widths, nettypes
+        └─────────────┘</div>
+
+<p>As of Dec 13 <b>every layer has been exercised</b>: the Libero build closes timing, and the board + <code>devmem2</code> confirmed the counter increments once per second. The remaining top-layer work is the driver (yours). Note that the layer where the burst bug escaped — interconnect adaptation — is precisely the one the testbench cannot reach: <b>the top layer is where integration assumptions get tested, and they are the ones most likely to be wrong.</b></p>
+
+<h2>Commands cheat-sheet</h2>
+<table>
+<tr><th>Command</th><th>Purpose</th><th>Exit code meaning</th></tr>
+<tr><td><code>iverilog -t null -Wall design.v</code></td><td>Syntax + lint only, no simulation</td><td>0 = clean, non-zero = error/warning</td></tr>
+<tr><td><code>iverilog -o sim design.v tb.v</code></td><td>Compile design + testbench to simulator image</td><td>0 = compiled</td></tr>
+<tr><td><code>vvp sim</code></td><td>Run the simulation</td><td>0 = ran; check stdout for PASS/FAIL</td></tr>
+<tr><td><code>yosys -p "read_verilog d.v; synth -top m; stat"</code></td><td>Synthesize + report cell counts</td><td>0 = synthesized, "0 problems"</td></tr>
+</table>
+
+<p>All commands run on the <a href="glossary.html#xeon">Xeon</a> (<code>tckemp@192.168.1.152</code>) in the repo checkout <code>~/fpga/src/polarfire-soc-discovery-kit-reference-design/</code>.</p>
+
+<div class="nav">
+<a href="ch13-component-wrap.html">← Chapter 13</a>
+<a href="index.html">Index →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

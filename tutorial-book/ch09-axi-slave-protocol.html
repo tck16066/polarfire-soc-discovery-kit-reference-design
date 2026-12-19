@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 9 — The AXI Slave Protocol — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 9 — The AXI Slave Protocol</h1>
+<p class="sub">What your Verilog must implement to be a well-behaved AXI peripheral, what happens when it isn't, and the burst surprise that hung the bus for two days.</p>
+
+<h2>The question: do I have to implement the protocol?</h2>
+<p><b>Yes.</b> If you want your counter to be accessible from Linux via memory-mapped I/O, your FPGA code must implement the AXI slave protocol. There is no adapter, no shim, no "simple mode." It is the price of admission for any FPGA peripheral you want software to talk to.</p>
+
+<div class="fact"><b>Why:</b> the crossbar (<code>CoreAXI4INTERCONNECT</code>) routes transactions by address, but it speaks AXI on <i>both</i> sides. When the CPU reads <code>0x60020000</code> (our counter's address), the crossbar forwards an AXI read transaction to slave port 2. If the Verilog behind that port doesn't answer, the transaction doesn't fail cleanly — it <b>never completes</b> (more on that below).</div>
+
+<h2>What "slave" means in AXI</h2>
+<p>AXI is a <b>master-slave protocol</b>:</p>
+<ul>
+<li><b>Master</b> initiates transactions (here: the CPU, via the MSS's FIC0 master port and the interconnect)</li>
+<li><b>Slave</b> responds to transactions (your counter)</li>
+</ul>
+
+<div class="diagram">CPU (master) → FIC0 crossbar → Your counter (slave)
+                  ↑
+            Routes by address:
+            0x60020000 → slave port 2  (our counter)
+            0x60030000 → slave port 3  (our debug signature block)
+            0x60010000 → slave port 0  (DMA control)
+            0x60000000 → slave port 1  (MSS_LSRAM)</div>
+
+<h2 id="axi4-vs-lite">AXI4 vs. AXI4-Lite — what this design actually uses</h2>
+<p>AXI4-Lite is a stripped-down AXI for simple register peripherals: one beat per transaction, no IDs, no atomics. It is genuinely easier to implement. <b>It is also not what this design gives you</b>, and the difference is not cosmetic.</p>
+
+<table>
+<tr><th>Feature</th><th>AXI4 (full)</th><th>AXI4-Lite</th></tr>
+<tr><td>Bursts (multiple beats per transaction)</td><td>Yes (<code>AxLEN</code>, <code>AxLAST</code>)</td><td>No — exactly one beat</td></tr>
+<tr><td>Transaction IDs / out-of-order responses</td><td>Yes (<code>AxID</code>, <code>BID</code>, <code>RID</code>)</td><td>No</td></tr>
+<tr><td>Exclusive access (atomics)</td><td>Yes</td><td>No</td></tr>
+<tr><td>What the FIC0 interconnect slave ports are configured as here</td><td><b>Full AXI4</b> (width-configurable: 32/64-bit)</td><td>Not available without reconfiguring the IP</td></tr>
+<tr><td>Typical size of a hand-written slave</td><td>~200–250 lines for a register file</td><td>~100–150 lines</td></tr>
+</table>
+
+<div class="hyp" style="border-left-color:#a33"><b>Correction — an earlier version of this chapter said "use AXI4-Lite; the interconnect adapts automatically." That was wrong, and it cost two days of debugging.</b> Three independent reasons:</div>
+<ol>
+<li><b>The interconnect's slave ports are full AXI4.</b> <code>SLAVE*_DATA_WIDTH</code> in <code>FIC0_INITIATOR.tcl</code> changes the data width, not the protocol. Without reconfiguring the IP there is no Lite port to connect to.</li>
+<li><b>A "single" CPU read can arrive as a burst.</b> The interconnect bridges a 64-bit master to a 32-bit slave by <b>splitting</b>: one ordinary 32-bit <code>devmem2</code> read showed up at the slave as <code>ARLEN&nbsp;=&nbsp;1</code> — two beats. Why: the beats are 32 bits wide, and the splitter works a 64-bit word at a time. A slave that only answers when <code>LEN==0</code> therefore answers <i>nothing</i>.</li>
+<li><b>Burst support is cheap.</b> About 40 extra lines: count beats, advance the address, assert <code>RLAST</code> on the last one. There is no good reason to skip it.</li>
+</ol>
+
+<h2>The five channels</h2>
+<p>AXI has <b>five independent channels</b>, each with its own VALID/READY handshake. Read and write are fully separate paths — a slave can be serving a read while a write is in flight.</p>
+
+<table>
+<tr><th>Channel</th><th>Direction</th><th>Key signals</th><th>Purpose</th></tr>
+<tr><td><b>Read address (AR)</b></td><td>Master → Slave</td><td><code>ARADDR</code>, <code>ARLEN</code>, <code>ARSIZE</code>, <code>ARBURST</code>, <code>ARID</code>, <code>ARVALID</code>, <code>ARREADY</code></td><td>Master requests <code>ARLEN+1</code> beats starting at <code>ARADDR</code></td></tr>
+<tr><td><b>Read data (R)</b></td><td>Slave → Master</td><td><code>RDATA</code>, <code>RRESP</code>, <code>RLAST</code>, <code>RID</code>, <code>RVALID</code>, <code>RREADY</code></td><td>Slave returns the beats; <code>RLAST</code> marks the final one</td></tr>
+<tr><td><b>Write address (AW)</b></td><td>Master → Slave</td><td><code>AWADDR</code>, <code>AWLEN</code>, <code>AWSIZE</code>, <code>AWBURST</code>, <code>AWID</code>, <code>AWVALID</code>, <code>AWREADY</code></td><td>Master announces the write</td></tr>
+<tr><td><b>Write data (W)</b></td><td>Master → Slave</td><td><code>WDATA</code>, <code>WSTRB</code>, <code>WLAST</code>, <code>WVALID</code>, <code>WREADY</code></td><td>Master sends the beats; <code>WSTRB</code> says which bytes are valid</td></tr>
+<tr><td><b>Write response (B)</b></td><td>Slave → Master</td><td><code>BRESP</code>, <code>BID</code>, <code>BVALID</code>, <code>BREADY</code></td><td>Slave acknowledges the whole write, once, after the last data beat</td></tr>
+</table>
+
+<h3>Handshaking: VALID/READY</h3>
+<ul>
+<li><b>VALID</b> (sender): "my address/data is on the wire and valid."</li>
+<li><b>READY</b> (receiver): "I can accept it this cycle."</li>
+<li>A <b>transfer happens</b> on a rising clock edge where both are high.</li>
+<li><b>The sender may not withdraw VALID</b> until the transfer occurs. (The receiver may deassert READY, but if it never asserts it, the bus is dead — see the golden rule.)</li>
+</ul>
+<p>Software analogy: it's a rendezvous between two threads — neither side can proceed until both arrive, and one side (the sender) is not allowed to leave the meeting point once it has arrived.</p>
+
+<h2 id="bursts">Bursts, concretely — and how our first counter hung the machine</h2>
+<p>In a burst, the address channel is sent <b>once</b> and then <code>LEN+1</code> data beats follow with no further address handshakes. For an <code>INCR</code> burst the address advances by <code>2^SIZE</code> bytes per beat. The slave must:</p>
+<ol>
+<li>capture <code>ARLEN</code> at the <code>AR</code> handshake,</li>
+<li>produce exactly <code>ARLEN+1</code> beats of <code>RVALID</code>/<code>RDATA</code>,</li>
+<li>assert <code>RLAST</code> on the final beat (and <code>RID</code>= the captured <code>ARID</code> on every beat).</li>
+</ol>
+<p>For writes the mirror image: <code>AWLEN+1</code> data beats arrive, each with a <code>WSTRB</code> byte mask; the slave acknowledges <b>once</b> with <code>BVALID</code> <i>after the last</i> <code>WLAST</code> beat.</p>
+
+<div class="diagram">What the CPU's "one 32-bit read" actually looked like at the slave:
+
+CPU:  readl(0x60020000)
+  └─ MSS issues AXI read on a 64-bit port
+       └─ interconnect splits for a 32-bit slave:
+            ARADDR=0x60020000  ARLEN=1  (2 beats!)
+            ├─ beat 0: RDATA = register at 0x60020000, RLAST=0
+            └─ beat 1: RDATA = next register,          RLAST=1   ← we never sent this
+
+Our first RTL only answered when ARLEN==0.
+It never asserted RVALID for beat 1.
+AXI has no NACK, no timeout, no retry.
+The master waits for RVALID … forever.
+Result: the CPU is stuck in that one load instruction.
+SSH dies. Ping still answers (the Ethernet engine is hardware).
+Only a power cycle recovers it.</div>
+
+<div class="fact"><b>The symptom that disguised everything:</b> a design that is <i>absent</i> (stock fabric, no slave on that port) and a design that is <i>present but broken</i> (didn't answer the burst) produce the <b>identical</b> symptom — a wedged bus. That is why "the counter hangs" could not distinguish "our design isn't loaded" from "our RTL has a bug." Chapter 14 explains the fix for that ambiguity (a signature block that always answers).</div>
+
+<h2 id="golden">The golden rule: always answer</h2>
+<p>Every read must eventually produce <code>RVALID</code>; every write must eventually produce <code>BVALID</code> — even for an address you consider invalid. For an unmapped offset within your range, answer with <code>RRESP/BRESP = SLVERR</code> (or <code>DECERR</code> if you are a decoder). <b>Never leave a transaction unanswered.</b></p>
+
+<div class="hyp"><b>Why "never answer" is worse than "answer with an error":</b> AXI is a request/response bus with no negative acknowledgement and no timeout. If nobody answers, the master's load/store never retires. On this SoC there is also no SMMU/IOMMU in the device tree to intercept a bad fabric access — the MMU maps <code>0x60020000</code> as an ordinary valid page, so nothing faults; the core just waits. An answered error, by contrast, comes back as an AXI response, which the CPU turns into a <b>synchronous external abort</b> — visible (SIGBUS / kernel Oops) and recoverable. A well-built debug slave (Ch&nbsp;14) also protects you: put a signature register on a new slave port <i>before</i> you put a complicated peripheral there.</div>
+
+<h2>What our Verilog actually does</h2>
+<p>The real file is <code>script_support/hdl/counter_axi_slave.v</code> (~235 lines). Its shape:</p>
+<ul>
+<li><b>Read side:</b> <code>ARREADY</code> is tied high, so the address is accepted immediately. A small FSM captures <code>ARLEN</code>, <code>ARADDR</code> and <code>ARID</code>, then emits beats: one <code>RVALID</code> per <code>RREADY</code>, incrementing the beat counter and the byte address, <code>RLAST</code> on the final beat. Unmapped offsets answer <code>SLVERR</code> instead of silence.</li>
+<li><b>Write side:</b> <code>AWREADY</code> and <code>WREADY</code> are tied high. The AW handshake latches the address; the W handshake applies the value to the register selected by the latched address — honouring <code>WSTRB</code> byte lanes — and, on <code>WLAST</code>, raises <code>BVALID</code> once.</li>
+<li><b>Registers:</b> <code>0x00</code> COUNTER (read-only, +1 per second from a 1&nbsp;Hz divider of the 125&nbsp;MHz bus clock), <code>0x04</code> BASE (read/write, a write <i>adds</i> to it), <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock).</li>
+<li><b>IDs:</b> <code>ARID</code>/<code>AWID</code> are echoed into <code>RID</code>/<code>BID</code> so the interconnect can route responses.</li>
+<li><b>Ignorable signals</b> (<code>RUSER</code>, <code>BUSER</code>, <code>WUSER</code>, <code>AxCACHE</code>, <code>AxPROT</code>, <code>AxQOS</code>) are accepted on the inputs and tied to zero on outputs. AXI gives you permission to ignore them; nothing else.</li>
+</ul>
+
+<p>The idea for Stage 3 (DIP-switch-gated writes) — the only change is what <code>BRESP</code> says:</p>
+<pre><code>// in the write-data handler, Base register:
+if (dip_switch_write_enable)
+    base &lt;= base + wdata;   // "a write adds"
+else
+    bresp &lt;= SLVERR;        // rejected in hardware; base unchanged</code></pre>
+
+<div class="hyp"><b>Caution (still open for Stage 3):</b> how a <code>BRESP=SLVERR</code> surfaces in Linux on this platform is <b>not yet verified</b>. Expect a CPU <b>synchronous external abort</b> (the store instruction faults) — which in a driver becomes a kernel Oops, not a clean <code>errno</code>, unless you catch it (e.g. <code>fixup_exception</code>-style handling or a driver design that polls a status register instead of relying on the response). Do not assume <code>writel()</code> "returns an error"; it does not. This is a genuine design decision to settle when Stage 3 starts.</div>
+
+<h2>Why this matters for the full stack</h2>
+<ol>
+<li><b>Your Verilog</b> implements the AXI slave protocol at <code>0x60020000</code>.</li>
+<li><b>The FIC0 crossbar</b> routes CPU transactions there by address.</li>
+<li><b>The device tree</b> tells Linux a device exists at <code>0x60020000</code> (still to be written — <a href="ch07-linux-side.html">Ch 7</a>).</li>
+<li><b>The driver</b> <code>ioremap()</code>s that range and uses <code>readl()</code>/<code>writel()</code>.</li>
+<li><b>Each access</b> becomes an AXI transaction your Verilog must answer.</li>
+</ol>
+
+<div class="fact"><b>If your Verilog doesn't implement the protocol:</b> the transaction never completes. The CPU's load/store hangs, and with it the whole core. There is no error message — that is the point.</div>
+
+<h2>Next steps</h2>
+<ul>
+<li><s>Write a minimal AXI4 slave in Verilog</s> — done (Ch 13/14); read the real file.</li>
+<li><s>Add counter + base registers; burst handling</s> — done.</li>
+<li>Stage 3: DIP-switch-gated writes and the error-propagation decision (above).</li>
+<li>A device-tree node at <code>0x60020000</code> (yours).</li>
+<li>The Linux platform driver (yours).</li>
+</ul>
+
+<div class="nav">
+<a href="ch08-facts-commands.html">← Chapter 8</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch10-software-to-verilog.html">Chapter 10: From Software to Verilog →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

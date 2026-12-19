@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.term{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0}
+.term h3{margin:0 0 .5rem;color:var(--accent);font-size:1.1rem}
+.term .abbr{font-weight:600;color:var(--fg)}
+.term dt{font-weight:600;margin-top:.8rem}
+.term dd{margin-left:1.5rem;margin-bottom:.5rem;color:var(--muted)}
+.term .see-also{margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--border);font-size:.9rem;color:var(--muted)}
+.term .see-also a{color:var(--accent)}
+dl{margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Glossary</h1>
+<p class="sub">Every term used in this book, defined. Links to chapters where the term is first explained in detail.</p>
+
+<div class="term" id="mss">
+<h3>MSS — Microprocessor Subsystem</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The hard CPU block inside the PolarFire SoC FPGA. Contains the RISC-V processor cores (SiFive U54-MC), L1/L2 cache, interrupt controller, boot ROM, and fixed-function peripherals (UART, SPI, I2C, DDR memory controller, etc.).</dd>
+<dt>What it does</dt>
+<dd>Runs Linux. Provides the AXI initiator interfaces that let the CPU access FPGA fabric peripherals over FIC0/FIC3. Also exposes AXI target interfaces so fabric masters (like the DMA) can access MSS-side resources (DDR, peripherals).</dd>
+<dt>Where it appears</dt>
+<dd>In the SmartDesign hierarchy as <a href="repo/script_support/components/MSS_WRAPPER.tcl"><code>MSS_WRAPPER</code></a> — a wrapper component that exposes the MSS's fabric-facing interfaces (FIC0 AXI initiator/target, FIC3 APB, DDR, interrupts, clocks).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (MSS_WRAPPER connections), <a href="ch02-environment.html">Chapter 2</a> (board hardware)</div>
+</div>
+
+<div class="term" id="fabric">
+<h3>Fabric — the programmable logic</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The programmable portion of the PolarFire SoC die: the array of logic elements, Block RAM, routing fabric, and I/O. Distinct from the <a href="#mss">MSS</a>, which is hard silicon. Together they make one chip, but they are two domains.</dd>
+<dt>What it does</dt>
+<dd>This is what synthesis and place-and-route actually build. Custom peripherals (our counter), the <a href="#fic0-initiator">interconnect</a>, the <a href="#dma">DMA</a>, the LSRAM controller — all live here. The MSS reaches the fabric over the <a href="#fic">FIC</a> interfaces.</dd>
+<dt>Where it appears</dt>
+<dd>Everything in <code>FIC_0_PERIPHERALS</code> and <code>FIC_3_PERIPHERALS</code>, plus <code>CLOCKS_AND_RESETS</code>. The MPFS095T fabric has 93,000 logic elements; this design uses ~14,400 (~15%).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html#hard-soc-vs-fabric">Chapter 4, "Hard SoC vs. programmable fabric"</a> (the full distinction)</div>
+</div>
+
+<div class="term" id="logic-element">
+<h3>Logic element (LE)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's unit of fabric capacity: one 4-input lookup table (LUT) plus one flip-flop (DFF), fracturable so either can be used alone. The MPFS095T has 93,000 of them.</dd>
+<dt>What it does</dt>
+<dd>The basic building block all synthesized logic maps onto. When a tool reports "14,406 LUTs," that's logic elements consumed out of 93,000 available.</dd>
+<dt>Where it appears</dt>
+<dd>Resource reports (<code>*_hier_resources.csv</code>, synthesis <code>.srr</code>). Our counter uses 129 LUTs + 144 DFFs.</dd>
+</dl>
+<div class="see-also">See also: <a href="#fabric">fabric</a>, <a href="ch14-testing.html">Chapter 14</a> (synthesis resource counts)</div>
+</div>
+
+<div class="term" id="mss-wrapper">
+<h3>MSS_WRAPPER</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A SmartDesign component in the reference design that wraps the MSS block and exposes its fabric-facing interfaces as SmartDesign ports.</dd>
+<dt>What it does</dt>
+<dd>Provides the connection points between the MSS and the rest of the design: <code>FIC_0_AXI4_INITIATOR</code> (CPU→fabric AXI master), <code>FIC_0_AXI4_TARGET</code> (fabric→MSS AXI slave), <code>FIC_3_APB_INITIATOR</code> (CPU→fabric APB master), DDR interface, interrupt lines, clock/reset outputs.</dd>
+<dt>Where it appears</dt>
+<dd><a href="repo/script_support/components/MSS_WRAPPER.tcl"><code>script_support/components/MSS_WRAPPER.tcl</code></a> — instantiated in the parent <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl"><code>MPFS_DISCOVERY_KIT.tcl</code></a> design.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (how MSS_WRAPPER connects to FIC_0_PERIPHERALS)</div>
+</div>
+
+<div class="term" id="fic">
+<h3>FIC — FPGA Interface Controller</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's terminology for the fabric-facing AXI/APB interfaces on the MSS. Each FIC is a pair of initiator (master) and target (slave) interfaces.</dd>
+<dt>What it does</dt>
+<dd>FIC0: 64-bit AXI4 interface, 38-bit address space, used for high-bandwidth fabric peripherals (DMA, SRAM, custom accelerators). FIC3: 32-bit APB interface, used for low-bandwidth peripherals (UART, GPIO, timers).</dd>
+<dt>Why two FICs?</dt>
+<dd>AXI (FIC0) is for burst transfers and high throughput; APB (FIC3) is for simple register access with lower overhead. The reference design uses both.</dd>
+<dt>Where it appears</dt>
+<dd>In interface names: <code>FIC_0_AXI4_INITIATOR</code>, <code>FIC_0_AXI4_TARGET</code>, <code>FIC_3_APB_INITIATOR</code>, etc. In SmartDesign names: <code>FIC_0_PERIPHERALS</code>, <code>FIC_3_PERIPHERALS</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (FIC0 topology), <a href="ch03-smartdesign.html">Chapter 3</a> (AXI vs APB)</div>
+</div>
+
+<div class="term" id="fic0">
+<h3>FIC0 / FIC_0_PERIPHERALS</h3>
+<dl>
+<dt>What it is</dt>
+<dd>FIC0 = the first FPGA Interface Controller (AXI4-based). <code>FIC_0_PERIPHERALS</code> = the SmartDesign that implements the fabric-side logic for FIC0.</dd>
+<dt>What it does</dt>
+<dd>Provides the AXI interconnect (crossbar), DMA controller, DMA initiator, and MSS_LSRAM that the CPU can access over FIC0. This is where custom AXI peripherals (like our counter) will be added.</dd>
+<dt>Where it appears</dt>
+<dd><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>script_support/components/FIC_0_PERIPHERALS.tcl</code></a> — instantiated in <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl"><code>MPFS_DISCOVERY_KIT.tcl</code></a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (full topology)</div>
+</div>
+
+<div class="term" id="fic0-initiator">
+<h3>FIC0_INITIATOR</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The SmartDesign instance name for the AXI interconnect inside <code>FIC_0_PERIPHERALS</code>. <b>Not custom RTL</b> — it's a configured instance of Microchip's <code>CoreAXI4INTERCONNECT</code> IP (version 2.9.100).</dd>
+<dt>What it does</dt>
+<dd>A 32-port AXI4 crossbar that routes transactions from the CPU (master port 0) to fabric peripherals (slave ports 0–31). Performs address decoding: each slave port has a <code>START_ADDR</code>/<code>END_ADDR</code> range, and the interconnect routes transactions whose address falls in that range.</dd>
+<dt>Key parameters</dt>
+<dd><code>ADDR_WIDTH:38</code>, <code>DATA_WIDTH:64</code>, <code>ID_WIDTH:8</code>, <code>CROSSBAR_MODE:0</code>. Per-slave: <code>SLAVE*_DATA_WIDTH</code>, <code>SLAVE*_START_ADDR</code>, <code>SLAVE*_END_ADDR</code>, <code>MASTER0_READ_SLAVE*</code>, <code>MASTER0_WRITE_SLAVE*</code>.</dd>
+<dt>Where it appears</dt>
+<dd><a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>script_support/components/FIC0_INITIATOR.tcl</code></a> (1461 lines of parameter configuration).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (interconnect details), <a href="ch05-address-map.html">Chapter 5</a> (address map)</div>
+</div>
+
+<div class="term" id="coreaxi4interconnect">
+<h3>CoreAXI4INTERCONNECT</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's commercial AXI4 crossbar IP core (vendor: <code>Actel:DirectCore</code>, version 2.9.100). Also known as Synopsys DesignWare CoreAXI4INTERCONNECT (DWC).</dd>
+<dt>What it does</dt>
+<dd>Routes AXI transactions between multiple masters and slaves based on address decoding. Supports burst transfers, out-of-order completion, ID-based transaction tracking, and per-port clock domain crossing.</dd>
+<dt>Why it matters</dt>
+<dd>This is the "plumbing" that lets the CPU access multiple fabric peripherals without custom routing logic. We configure it (address ranges, data widths, permissions) but don't write its RTL.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (FIC0_INITIATOR declaration)</div>
+</div>
+
+<div class="term" id="mss-lsram">
+<h3>MSS_LSRAM</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A SmartDesign instance name. Wraps Microchip's <a href="repo/script_support/components/MSS_LSRAM.tcl"><code>PF_SRAM_AHBL_AXI</code></a> IP core, which exposes FPGA fabric SRAM over both an AXI interface (for fabric-side masters) and an AHB-Lite interface (for the MSS-side bus).</dd>
+<dt>What it does</dt>
+<dd>Provides 20 KiB of fast SRAM (2048 words × 80 bits) that the CPU can access as tightly-coupled memory (scratchpad, boot code, cache fill). The "MSS" in the name refers to MSS-side accessibility, not physical location — the SRAM cells are in the FPGA fabric.</dd>
+<dt>Key parameters</dt>
+<dd><code>AXI4_AWIDTH:32</code>, <code>AXI4_DWIDTH:64</code>, <code>RDEPTH:2048</code>, <code>RWIDTH:80</code>, <code>ECC_OPTIONS:0</code> (ECC disabled).</dd>
+<dt>Where it appears</dt>
+<dd><a href="repo/script_support/components/MSS_LSRAM.tcl"><code>script_support/components/MSS_LSRAM.tcl</code></a> — instantiated in <a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a>, connected to interconnect slave port 1 @ <code>0x60000000</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch06-mss-lsram.html">Chapter 6</a> (full explanation of the naming and architecture)</div>
+</div>
+
+<div class="term" id="pf-sram-ahbl-axi">
+<h3>PF_SRAM_AHBL_AXI</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's SRAM IP core (vendor: <code>Actel:SystemBuilder</code>). "PF" = PolarFire, "AHBL" = AHB-Lite, "AXI" = AXI4.</dd>
+<dt>What it does</dt>
+<dd>Exposes FPGA fabric SRAM (PolarFire LSRAM blocks) over two interfaces: AXI4 (for fabric masters like the CPU via FIC0) and AHB-Lite (for MSS-side bus masters).</dd>
+<dt>Capacity</dt>
+<dd>Configured as 2048 × 80 bits = 20 KiB. The 80-bit internal width vs. 64-bit AXI width is unexplained (ECC is disabled, so it's not ECC bits — see <a href="ch06-mss-lsram.html">Chapter 6</a> open items).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch06-mss-lsram.html">Chapter 6</a> (MSS_LSRAM configuration)</div>
+</div>
+
+<div class="term" id="lsram">
+<h3>LSRAM — Low-Speed SRAM (or Local SRAM)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>PolarFire's on-chip SRAM blocks in the FPGA fabric. "LSRAM" is Microchip's terminology for the fabric-embedded SRAM (as opposed to the MSS's internal SRAM or external DDR).</dd>
+<dt>What it does</dt>
+<dd>Provides fast, low-latency storage that fabric logic (including custom peripherals) can access directly. Also accessible by the MSS via the <code>PF_SRAM_AHBL_AXI</code> bridge.</dd>
+<dt>Capacity</dt>
+<dd>Varies by PolarFire part. The MPFS095T has enough for the 20 KiB configured in MSS_LSRAM, plus more for other fabric uses.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch06-mss-lsram.html">Chapter 6</a> (MSS_LSRAM and fabric SRAM)</div>
+</div>
+
+<div class="term" id="dma">
+<h3>DMA_CONTROLLER / DMA_INITIATOR</h3>
+<dl>
+<dt>What they are</dt>
+<dd>Two SmartDesign instances that together implement Microchip's DMA IP. <code>DMA_CONTROLLER</code> is the control plane (registers the CPU programs); <code>DMA_INITIATOR</code> is the data plane (the AXI master that moves data).</dd>
+<dt>What they do</dt>
+<dd>Enable memory-to-memory or memory-to-peripheral transfers without CPU intervention. The CPU writes DMA descriptor registers (via <code>DMA_CONTROLLER:AXI4TargetCtrl_IF</code> @ <code>0x60010000</code>), then the DMA hardware executes the transfer using <code>DMA_INITIATOR</code> as an AXI master.</dd>
+<dt>Where they appear</dt>
+<dd>Instantiated in <a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a>. <code>DMA_CONTROLLER</code> connects to interconnect slave0; <code>DMA_INITIATOR</code> connects to the subsystem's <code>AXI4mslave0</code> port (→ MSS target for fabric→MSS transfers).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (DMA paths)</div>
+</div>
+
+<div class="term" id="macro">
+<h3>Macro (Libero primitive)</h3>
+<p>A <b>primitive, pre-built logic function shipped with Libero</b> — gates, clock buffers, I/O buffers, multiplexers. Unlike components, macros have no configuration parameters and no IP-XACT declaration; you instantiate one with <code>sd_instantiate_macro</code> and wire its pins with <code>sd_connect_pins</code>.</p>
+<p><b>What it does:</b> provides fixed-function logic (e.g. <code>AND3</code> = 3-input AND, <code>OR2</code> = 2-input OR, <code>BIBUF</code> = bidirectional buffer) that you combine into larger circuits. The macro name encodes the logic; the connections define the policy.</p>
+<p><b>Where it appears:</b> <a href="repo/script_support/components/CLOCKS_AND_RESETS.tcl#L27"><code>CLOCKS_AND_RESETS.tcl:27</code></a> (AND3 for reset combining), <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L190"><code>MPFS_DISCOVERY_KIT.tcl:190</code></a> (OR2 for LED drive), <a href="repo/script_support/components/CORE_I2C_C0_0_WRAPPER.tcl#L49"><code>CORE_I2C_C0_0_WRAPPER.tcl:49</code></a> (BIBUF for I2C). See <a href="ch03-smartdesign.html">ch03</a> for the full argument table and string-parsing rules.</p>
+<p><b>Macro vs. component:</b> if the thing has parameters or a bus interface, it's a <a href="#smartdesign">component</a>. If it's a fixed-function logic primitive with a handful of pins, it's a macro.</p>
+<p><b>See also:</b> <a href="#smartdesign">SmartDesign</a>, <a href="#bif">bus interface</a></p>
+</div>
+
+<div class="term" id="smartdesign">
+<h3>SmartDesign</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Libero's component composition system. A SmartDesign declares external ports, instantiates child components (other SmartDesigns or IP cores), and connects pins between them. Think of it as a hardware "module" with a defined interface.</dd>
+<dt>What it does</dt>
+<dd>Enables hierarchical design: build small components, compose them into larger subsystems, instantiate those in board-level designs. Similar to software modules/components, but the connections describe actual signal wiring, not abstract communication contracts.</dd>
+<dt>Key Tcl commands</dt>
+<dd><code>create_smartdesign</code>, <code>sd_instantiate_component</code>, <code>sd_connect_pins</code>, <code>sd_create_scalar_port</code>, <code>sd_create_bus_port</code>, <code>sd_create_bif_port</code> (bus interface), <code>sd_create_pin_slices</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch03-smartdesign.html">Chapter 3</a> (SmartDesign concepts and the AUTOSAR analogy)</div>
+</div>
+
+<div class="term" id="axi">
+<h3>AXI — Advanced eXtensible Interface</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A parallel hardware interface protocol from ARM for high-performance memory-mapped communication. Part of the AMBA (Advanced Microcontroller Bus Architecture) family.</dd>
+<dt>What it does</dt>
+<dd>Enables burst transfers, out-of-order completion, separate read/write channels, and quality-of-service features. Used for high-bandwidth connections (CPU→memory, CPU→accelerators, DMA).</dd>
+<dt>AXI4 vs AXI4-Lite</dt>
+<dd>Full AXI4 supports bursts, IDs, interleaving, and all channel signals. AXI4-Lite is a simplified subset (no bursts, no IDs, single transfer per address) for simple registers. The reference design uses <b>full AXI4</b>, and so does our counter — <b>bursts are not optional here</b>, because the interconnect splits a plain 32-bit CPU read into a two-beat burst at a 32-bit slave. See <a href="#burst">burst</a>.</dd>
+<dt>Channels</dt>
+<dd>Five independent channels: AW (write address), W (write data), B (write response), AR (read address), R (read data). Each has VALID/READY handshake signals.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch03-smartdesign.html">Chapter 3</a> (AXI signal characteristics)</div>
+</div>
+
+<div class="term" id="apb">
+<h3>APB — Advanced Peripheral Bus</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A low-complexity bus protocol from ARM for low-bandwidth peripherals. Part of the AMBA family.</dd>
+<dt>What it does</dt>
+<dd>Simple register access without burst transfers, IDs, or complex handshaking. Used for UART, GPIO, timers, configuration registers — places where throughput doesn't matter but simplicity does.</dd>
+<dt>FIC3 uses APB</dt>
+<dd>The reference design's FIC3 interface is APB-based (<code>FIC_3_PERIPHERALS</code>, <code>FIC_3_ADDRESS_GENERATION</code>). Address decoding is done via a separate SmartDesign (<code>FIC_3_ADDRESS_GENERATION.tcl</code>), unlike FIC0 where it's in the interconnect parameters.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5</a> (FIC3 vs FIC0 address decoding)</div>
+</div>
+
+<div class="term" id="ahb-lite">
+<h3>AHB-Lite — Advanced High-performance Bus (Lite)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A simplified version of the AMBA AHB bus protocol. Used for connecting DMA masters and other bus masters to slaves in a simple, high-clock-frequency design.</dd>
+<dt>Why MSS_LSRAM has it</dt>
+<dd>The <code>PF_SRAM_AHBL_AXI</code> IP exposes SRAM over both AXI (for FIC0/fabric masters) and AHB-Lite (for MSS-side bus masters). The AHB-Lite interface lets the CPU's internal bus masters access the SRAM directly, without going through the FIC0 interconnect.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch06-mss-lsram.html">Chapter 6</a> (MSS_LSRAM dual interfaces)</div>
+</div>
+
+<div class="term" id="ip-xact">
+<h3>IP-XACT / VLNV</h3>
+<dl>
+<dt>What it is</dt>
+<dd>IP-XACT is an IEEE standard (1685-2014) for describing IP cores in XML, including their interfaces, parameters, and address maps. VLNV = Vendor-Library-Name-Version, the identifier format used in IP-XACT.</dd>
+<dt>Format</dt>
+<dd><code>Vendor:Library:CoreName:Version</code>, e.g. <code>Actel:DirectCore:COREAXI4INTERCONNECT:2.9.100</code> or <code>Actel:SystemBuilder:PF_SRAM_AHBL_AXI:*</code> (wildcard = latest version).</dd>
+<dt>Where it appears</dt>
+<dd>In <code>create_and_configure_core -core_vlnv {...}</code> commands in the Tcl scripts. Also in bus interface declarations (<code>sd_create_bif_port -port_bif_vlnv {AMBA:AMBA4:AXI4:r0p0_0}</code>).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch04-fic0-topology.html">Chapter 4</a> (FIC0_INITIATOR VLNV), <a href="ch06-mss-lsram.html">Chapter 6</a> (MSS_LSRAM VLNV)</div>
+</div>
+
+<div class="term" id="bif">
+<h3>Bus Interface (bif) / <code>sd_create_bif_port</code></h3>
+<dl>
+<dt>What it is</dt>
+<dd>A protocol-defined grouping of signals (e.g., all AXI signals grouped as <code>AXI4mmaster0</code>). Declared via <code>sd_create_bif_port</code> with an IP-XACT VLNV and role (master, slave, mirroredMaster, etc.).</dd>
+<dt>What it does</dt>
+<dd>Tells Libero how to interpret the individual signals (which are address, which are data, which are handshake) and enables automatic connection of entire protocol interfaces with one <code>sd_connect_pins</code> command, rather than connecting dozens of individual signals.</dd>
+<dt>Roles</dt>
+<dd><code>master</code> (initiates transactions), <code>slave</code> (responds to transactions), <code>mirroredMaster</code> (appears as master from one perspective but is wired as slave — see <a href="ch03-smartdesign.html">Chapter 3</a> caution).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch03-smartdesign.html">Chapter 3</a> (bus interface ports)</div>
+</div>
+
+<div class="term" id="device-tree">
+<h3>Device Tree</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A data structure (typically flattened device blob, FDT, or source .dts) that describes hardware to Linux at boot. Lists all devices, their addresses, interrupts, clocks, and compatible strings.</dd>
+<dt>What it does</dt>
+<dd>Allows Linux to discover and initialize hardware without hard-coding board-specific details in the kernel. The device tree must match the actual hardware address map — if the interconnect assigns <code>0x60000000</code> to MSS_LSRAM, the device tree must have a node with <code>reg = &lt;0x60000000 ...&gt;</code> for Linux to access it.</dd>
+<dt>Where it appears on the board</dt>
+<dd><code>/proc/device-tree/</code> (live view of the flattened device tree). Source files are in the kernel or bootloader source tree.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html">Chapter 7</a> (device tree integration for the counter)</div>
+</div>
+
+<div class="term" id="platform-driver">
+<h3>Platform Driver</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A Linux kernel driver that binds to devices described in the device tree (matched by <code>compatible</code> string) and doesn't have a specific bus (like PCI or USB). Used for memory-mapped peripherals on SoCs.</dd>
+<dt>What it does</dt>
+<dd>Probe function: maps the device's registers using <code>devm_ioremap_resource()</code> or <code>devm_platform_ioremap_resource()</code>, then reads/writes them with <code>readl()</code>/<code>writel()</code>. Exposes the device to userspace via sysfs, a character device, or other interfaces.</dd>
+<dt>Why it matters for us</dt>
+<dd>Our counter will be a platform driver: matched by a <code>compatible</code> string in the device tree, maps the counter's register block, and provides userspace access to read the counter and write the base register.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html">Chapter 7</a> (Linux driver design)</div>
+</div>
+
+<div class="term" id="mmio">
+<h3>MMIO — Memory-Mapped I/O</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A technique where device registers appear as addresses in the CPU's physical address space. The CPU reads/writes registers using normal load/store instructions.</dd>
+<dt>What it does</dt>
+<dd>Simplifies programming: no special I/O instructions needed. The driver maps the register block with <code>ioremap()</code> to get a kernel virtual address, then uses <code>readl()</code>/<code>writel()</code> for 32-bit accesses (which handle endianness and memory barriers correctly).</dd>
+<dt>Example</dt>
+<dd>CPU writes to <code>0x60000000</code> (MSS_LSRAM base) → FIC0 interconnect decodes address → routes to slave1 → MSS_LSRAM's AXI slave interface receives the write → SRAM updated.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html">Chapter 7</a> (ioremap and register access)</div>
+</div>
+
+<div class="term" id="bresp">
+<h3>BRESP — Write Response (AXI)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A 2-bit signal on the AXI write response (B) channel indicating the outcome of a write transaction.</dd>
+<dt>Values</dt>
+<dd><code>OKAY</code> (00) = success, <code>SLVERR</code> (10) = slave error (e.g., write rejected), <code>DECERR</code> (11) = decode error (address not mapped), <code>EXOKAY</code> (01) = exclusive access okay.</dd>
+<dt>Why it matters for stage 3</dt>
+<dd>When the DIP switch disables writes to BASE, the counter's AXI slave should return <code>BRESP = SLVERR</code>. The question is how that propagates to Linux: on RISC-V, AXI errors typically manifest as bus exceptions (not clean errnos), so the driver needs a mechanism to detect and report the failure. See <a href="ch07-linux-side.html">Chapter 7</a> open questions.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch01-objective.html">Chapter 1</a> (stage 3 goal), <a href="ch07-linux-side.html">Chapter 7</a> (error propagation)</div>
+</div>
+
+<div class="term" id="dip-switch">
+<h3>DIP Switch</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A physical dual in-line package switch on the development board. Multiple positions (typically 2, 4, or 8), each independently toggled by a small slider.</dd>
+<dt>What it does in our design</dt>
+<dd>Stage 3: one DIP switch position controls whether writes to the BASE register are permitted. The switch input goes directly to the FPGA fabric (not through software), and the counter's RTL checks it before accepting writes. When disabled, writes are rejected with an AXI error response.</dd>
+<dt>Where it appears on the board</dt>
+<dd>The PolarFire SoC Discovery Kit has DIP switches connected to fabric I/O pins. The exact pin assignment is in the board's constraints file (not yet investigated).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch01-objective.html">Chapter 1</a> (stage 3 requirement)</div>
+</div>
+
+<div class="term" id="testbench">
+<h3>Testbench</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A Verilog module that instantiates the design under test (DUT), drives its inputs, and checks its outputs. Unlike real hardware, there is no physical bus master — the testbench plays that role.</dd>
+<dt>What it does in our design</dt>
+<dd><code>counter_axi_slave_tb.v</code> acts as the AXI master: it drives read/write transactions (via the <code>axi_read</code>/<code>axi_write</code> tasks), waits for handshakes, and asserts the captured <code>RDATA</code>/<code>RRESP</code>/<code>RID</code>/<code>BRESP</code>/<code>BID</code> against expected values. Eight tests cover reset, register behavior, error responses, ID echo, byte strobes, counter stability, and a <b>burst read</b> (<code>LEN=1</code> → two beats). The burst test exists because the first seven all passed while the hardware hung: they only drove single-beat transactions.</dd>
+<dt>How to run it</dt>
+<dd><code>iverilog -o sim counter_axi_slave.v counter_axi_slave_tb.v &amp;&amp; vvp sim</code>. Exit 0 with "ALL TESTS PASSED" on stdout.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (testing in depth)</div>
+</div>
+
+<div class="term" id="iverilog">
+<h3>Icarus Verilog (iverilog)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>An open-source Verilog simulator. <code>iverilog</code> compiles Verilog source into a simulator image; <code>vvp</code> (the VVP runtime) executes it.</dd>
+<dt>What it does in our design</dt>
+<dd>Runs the counter's testbench on the Xeon and thinkpad. Also used for syntax checking (<code>iverilog -t null -Wall</code>) and synthesis pre-checks. Fast (seconds), free, no board required.</dd>
+<dt>Where it lives</dt>
+<dd>Installed on both the thinkpad (<code>/usr/bin/iverilog</code>) and the Xeon (installed Dec 10, 2026, version 12.0).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (testing layers), <a href="ch02-environment.html">Chapter 2</a> (environment)</div>
+</div>
+
+<div class="term" id="xeon">
+<h3>Xeon build machine</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The user's Xeon workstation at <code>192.168.1.152</code> (Fedora 42), used for builds, simulation, and synthesis. Powered via PDU (<code>xeon-power.py</code>).</dd>
+<dt>What it does in our design</dt>
+<dd>Hosts the repo checkout (<code>~/fpga/src/polarfire-soc-discovery-kit-reference-design/</code>), runs iverilog simulation and yosys synthesis for the counter peripheral. Also has GitHub SSH key access for pushing commits.</dd>
+<dt>Toolchain</dt>
+<dd><b>Libero SoC 2026.1</b> (all builds run here — synthesis, place-and-route, job export), iverilog 12.0, yosys 0.63, verilator, and the 32-bit i686 runtime Libero's bitstream generator needs. It pulls its license from the thinkpad (<code>1702@tkemp-ThinkPad-T450s</code>). The thinkpad keeps the license server and the FlashPro5.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch02-environment.html">Chapter 2</a> (environment), <a href="ch14-testing.html">Chapter 14</a> (testing commands)</div>
+</div>
+
+<div class="term" id="hss">
+<h3>HSS — Hart Software Services</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's zero-stage boot loader for PolarFire SoC. It runs on the MSS RISC-V cores before U-Boot, from the eNVM boot image.</dd>
+<dt>What it does in our design</dt>
+<dd>Boots the MSS at power-on and configures the fabric. On the Discovery Kit the HSS binary itself is a stock Microchip release hex (<code>hss-envm-wrapper.mpfs-disco-kit.hex</code>); the reference design's <code>HSS_UPDATE</code> flag merely wraps that stock hex as an eNVM client — it does <i>not</i> embed your fabric bitstream into it.</dd>
+<dt>Why it matters</dt>
+<dd>The fabric image is kept in on-chip <a href="#snvm">sNVM</a> and auto-configured by the system controller at every power-on, so a design flashed with <code>FABRIC SNVM</code> <b>persists</b>. (An earlier version of this entry blamed HSS for overwriting JTAG-loaded fabric; that was wrong. What actually looked like "the design disappears after reboot" is documented as the stale-build trap: <a href="#stale-build">verify the artifact</a>.)</dd>
+<dt>Where it appears</dt>
+<dd>In the build flow: <code>SCRIPT_ARGS:HSS_UPDATE+EXPORT_FPE</code>. In the boot image: <code>script_support/hss-envm-wrapper.mpfs-disco-kit.hex</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a> (the FIC bridge and address translation)</div>
+</div>
+
+<div class="term" id="envm">
+<h3>eNVM — embedded Non-Volatile Memory</h3>
+<dl>
+<dt>What it is</dt>
+<dd>On-chip non-volatile memory inside the PolarFire SoC MSS. Unlike fabric SRAM (volatile, lost on power-down), eNVM retains its contents.</dd>
+<dt>What it does in our design</dt>
+<dd>Stores the boot image: the HSS boot loader plus the <b>design initialization data</b> that configures the FIC bridges at power-on. When you build with <code>HSS_UPDATE</code>, Libero regenerates this image to match your current fabric design.</dd>
+<dt>How it's programmed</dt>
+<dd>Via FlashPro5 (JTAG) as part of the <code>.job</code> file, or from the microSD card at boot. The boot mode pins select the source.</dd>
+</dl>
+<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+</div>
+
+<div class="term" id="flashpro5">
+<h3>FlashPro5 — JTAG programmer</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Microchip's USB JTAG programming hardware. Attached to the thinkpad in our setup.</dd>
+<dt>What it does in our design</dt>
+<dd>Programs the FPGA fabric (and optionally sNVM/eNVM) directly over JTAG, without booting the Linux image from the SD card. Driven by <b>FPExpress</b> (FlashPro Express), the command-line/GUI tool that consumes a <code>.job</code> file produced by <code>EXPORT_FPE</code>.</dd>
+<dt>Why it matters</dt>
+<dd>It is how a built design gets onto the board: FlashPro Express runs the <code>.job</code> (which contains <b>FABRIC + SNVM</b>), programming resets the SoC, and on the next boot the system controller configures the fabric from sNVM — the new design runs. Expect the board to reboot and SSH to drop during programming.</dd>
+</dl>
+<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+</div>
+
+
+<div class="term" id="burst">
+<h3>Burst — <code>AxLEN</code>, <code>AxLAST</code>, beats</h3>
+<dl>
+<dt>What it is</dt>
+<dd>One address handshake followed by <code>LEN+1</code> data transfers ("beats"). <code>AxLEN</code> lives on the address channel (AR/AW); <code>RLAST</code>/<code>WLAST</code> mark the final beat on the data channels. For an <code>INCR</code> burst each beat's address advances by <code>2^AxSIZE</code> bytes.</dd>
+<dt>Why it bites</dt>
+<dd>The CPU side is 64-bit, our slave is 32-bit. The interconnect <b>splits</b>: one ordinary 32-bit <code>readl()</code> arrives as <code>ARLEN=1</code> — two beats. A slave written on the assumption "a register read is one beat" never answers the second beat, and because AXI has no timeout the <b>CPU hangs forever</b>. This is the bug that cost two days; the fix is to honour <code>LEN</code>, count beats, and assert <code>RLAST</code> on the last one.</dd>
+<dt>Where it appears</dt>
+<dd><a href="ch09-axi-slave-protocol.html#bursts">Chapter 9</a> (mechanics + diagram), <a href="ch14-testing.html#blind-spot">Chapter 14</a> (the test that was missing).</dd>
+</dl>
+<div class="see-also">See also: <a href="#axi">AXI</a>, <a href="#slverr">SLVERR</a></div>
+</div>
+
+<div class="term" id="wstrb">
+<h3>WSTRB — write strobes</h3>
+<dl>
+<dt>What it is</dt>
+<dd>One bit per byte lane of <code>WDATA</code> saying which bytes of a write are valid. <code>WSTRB=0011</code> means "update only the low two bytes".</dd>
+<dt>Why it matters</dt>
+<dd>Real masters (and the CPU's byte/halfword stores) use strobes. A slave that ignores them and latches all of <code>WDATA</code> will corrupt neighbouring bytes. Our first AXI4 rewrite also had a multi-driven register bug that the strobe test caught (Ch 14).</dd>
+</dl>
+<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (byte-strobe test)</div>
+</div>
+
+<div class="term" id="slverr">
+<h3>RRESP / BRESP — read and write responses</h3>
+<dl>
+<dt>What it is</dt>
+<dd>2-bit status on the read (<code>RRESP</code>) and write (<code>BRESP</code>) channels. <code>OKAY</code>=00, <code>EXOKAY</code>=01, <code>SLVERR</code>=10 (slave error), <code>DECERR</code>=11 (decode error).</dd>
+<dt>Why it matters</dt>
+<dd>It is the <i>only</i> way a slave says "no". Silence is not an error path — it is a hang. Answer unmapped offsets with <code>SLVERR</code> rather than never responding. Stage 3 uses <code>SLVERR</code> for a DIP-switch-rejected write.</dd>
+</dl>
+<div class="see-also">See also: <a href="#bresp">BRESP</a>, <a href="ch09-axi-slave-protocol.html#golden">Chapter 9, "the golden rule"</a></div>
+</div>
+
+<div class="term" id="identity-map">
+<h3>Identity mapping / aliasing</h3>
+<dl>
+<dt>What it is</dt>
+<dd><b>Identity mapping</b>: the fabric crossbar's slave addresses are the same numbers the CPU uses (<code>0x60020000</code> means <code>0x60020000</code> on both sides). The device tree <code>ranges</code> entry for FIC0 confirms it: <code>child 0x60000000 → parent 0x60000000, size 0x20000000</code>.<br><b>Aliasing</b>: a different address that nonetheless returns data — leftover or mirrored memory. On this board <code>0x2xxxxxxx</code> answered reads with stable-looking values that are <b>not the fabric</b>.</dd>
+<dt>Why it matters</dt>
+<dd>An aliased read is more dangerous than a fault: it returns plausible numbers and invites a false model (we built an entire "clock is dead" theory on it). Before trusting data from an address, prove the mapping. A read of an address with no answering slave wedges the CPU instead of failing — see <a href="ch11-smartdesign-to-bitstream.html#address-model">Ch 11, the address model</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5</a>, <a href="ch11-smartdesign-to-bitstream.html#address-model">Chapter 11</a></div>
+</div>
+
+<div class="term" id="snvm">
+<h3>sNVM — serial Non-Volatile Memory</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Small on-chip non-volatile storage in the PolarFire SoC used by the system controller to keep the <b>fabric configuration image</b> (and other system data).</dd>
+<dt>What it does in our design</dt>
+<dd>Our programming job contains <code>FABRIC SNVM</code>: the bitstream is written into sNVM, and every power-on the system controller auto-configures the fabric from it. That is why the flashed design <b>survives reboots</b> — verified Dec 13 (signature still answered after a power cycle).</dd>
+</dl>
+<div class="see-also">See also: <a href="#envm">eNVM</a>, <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+</div>
+
+<div class="term" id="boot-media">
+<h3>Boot media — the microSD card</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The board boots from a <b>microSD card</b> (<code>/dev/mmcblk0</code>, SDHC, 28.2&nbsp;GB) — <i>not</i> eMMC. Three partitions: p1 vfat (<code>boot.scr</code>, <code>fitImage</code>, <code>uboot.env</code>), p2 an 8&nbsp;MB HSS/U-Boot payload (~1&nbsp;MB used, rest zeros), p3 the Linux rootfs.</dd>
+<dt>Why it matters</dt>
+<dd>"Write the bitstream to p2" is a dead end: p2 holds U-Boot, not fabric data (~1&nbsp;MB of content in an 8&nbsp;MB partition; our job is ~5.8&nbsp;MB). The fabric path is sNVM via FlashPro, not the card. Getting this wrong wastes a cycle of card imaging.</dd>
+</dl>
+<div class="see-also">See also: <a href="#snvm">sNVM</a>, <a href="ch02-environment.html">Chapter 2</a></div>
+</div>
+
+<div class="term" id="signature-slave">
+<h3>Signature block / debug slave</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A deliberately trivial AXI slave whose only job is to answer <i>every</i> read in its range with a fixed magic value (<code>0xCAFEBABE</code> in ours). ~130 lines, burst-capable, cannot hang the bus.</dd>
+<dt>Why it matters</dt>
+<dd>It is the instrument that separates "the design isn't loaded" from "this specific peripheral is broken" — two hypotheses that otherwise produce the identical symptom (a wedged bus). Put one at a fresh address <i>before</i> debugging a complicated peripheral (<a href="ch11-smartdesign-to-bitstream.html#debug-method">Ch 11</a>). Also note the counter-check: an address <i>past</i> the block's end must <b>not</b> answer; if it does, you are seeing aliasing, not your slave.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a>, <a href="ch11-smartdesign-to-bitstream.html#debug-method">Chapter 11 (debug methodology)</a></div>
+</div>
+
+<div class="term" id="heartbeat">
+<h3>Heartbeat register</h3>
+<dl>
+<dt>What it is</dt>
+<dd>A read-only register that free-runs at the bus clock (our counter exposes one at offset <code>0x0C</code>). Every read returns a different value.</dd>
+<dt>Why it matters</dt>
+<dd>It proves the fabric clock is alive and the slave is being clocked — cheaply. A counter that increments once per second is ambiguous for short tests; a free-running value changes on every access. <code>0x6002000C</code> read <code>0xAA5CCF6E</code>, <code>0xDAE0DEE5</code>, <code>0xE2A93761</code>… on consecutive reads.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch09-axi-slave-protocol.html">Chapter 9</a> (register map)</div>
+</div>
+
+<div class="term" id="stale-build">
+<h3>Stale build / "verify the artifact"</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The failure mode where a build tool re-uses previously generated state, so your source edits never reach the output. Here: <code>MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl</code> <code>open_project</code>s the existing project instead of regenerating; edits to component Tcls and even to Verilog never entered the netlist for two days.</dd>
+<dt>How to defeat it</dt>
+<dd>(1) Archive/delete the project directory so the flow must regenerate — the log must say "Creating a new project". (2) Grep the synthesis log for a symbol you added; zero hits means it is not in the build. (3) Check the output file's timestamp/size. (4) Distrust "it built fine" as evidence of anything.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Chapter 11, "the trap that cost two days"</a></div>
+</div>
+
+<div class="term" id="fit-image">
+<h3>FIT Image / fitImage</h3>
+<dl>
+<dt>What it is</dt><dd>Flattened Image Tree — a container in the form of a flattened device tree (FDT) that bundles the kernel image, the base device tree blob, and boot configuration into one file. On this board it is the single <code>fitImage</code> on the vfat boot partition (p1).</dd>
+<dt>What it does</dt><dd>U-Boot loads it and <code>bootm</code> unpacks it: <code>kernel-1</code> (the compressed kernel) and <code>fdt-mpfs-disco-kit.dtb</code> (the device tree the kernel boots with) are <i>inside</i> it — there is no separate <code>.dtb</code> file on the card. The embedded DTB can be found by scanning for the FDT magic <code>0xd00dfeed</code> and decompiled with <code>dtc</code>.</dd>
+<dt>Where it appears</dt><dd><code>/boot/fitImage</code> on the board; loaded by <code>boot.scr</code>; its <code>configurations</code> node selects the kernel + DTB pair.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html#where-dt-lives">Chapter 7, "Where the device tree physically lives"</a></div>
+</div>
+
+<div class="term" id="device-tree-overlay">
+<h3>Device Tree Overlay / DTBO</h3>
+<dl>
+<dt>What it is</dt><dd>A small device-tree fragment (<code>.dtbo</code> — device tree blob overlay) that adds or overrides nodes in the <i>live</i> device tree at runtime, without rebuilding or rebooting the kernel image.</dd>
+<dt>What it does</dt><dd>Applied by copying it into configfs (<code>/sys/kernel/config/device-tree/overlays/&lt;name&gt;/</code>); the kernel merges it into the tree and enumerates any new devices immediately. Removed by deleting the directory. Not persistent — gone at reboot. The fragment must target its parent by phandle (if the parent has a label) or by <code>target-path</code> — the counter's bus has no phandle, so the overlay uses <code>target-path = "/fabric-bus@40000000"</code>.</dd>
+<dt>Where it appears</dt><dd>The recommended way to add <code>counter@60020000</code> during bring-up; the permanent route is editing <code>mpfs-disco-kit-fabric.dtsi</code> and rebuilding the image.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html#where-dt-lives">Chapter 7, overlay recipe</a>, <a href="#configfs">configfs</a>, <a href="#phandle">phandle</a></div>
+</div>
+
+<div class="term" id="configfs">
+<h3>configfs</h3>
+<dl>
+<dt>What it is</dt><dd>A kernel filesystem that exposes kernel subsystems as directories you manipulate with ordinary file commands (<code>mkdir</code>, <code>rmdir</code>, <code>cp</code>).</dd>
+<dt>What it does</dt><dd>On this board it is the control surface for runtime device-tree overlays: <code>mkdir /sys/kernel/config/device-tree/overlays/counter</code> then <code>cp counter.dtbo</code> into it applies the overlay; <code>rmdir</code> removes it. Verified mounted and enabled (<code>CONFIG_CONFIGFS_FS=y</code>, <code>CONFIG_OF_CONFIGFS=y</code>).</dd>
+<dt>Where it appears</dt><dd><code>/sys/kernel/config/</code> on the running board.</dd>
+</dl>
+<div class="see-also">See also: <a href="#device-tree-overlay">device tree overlay</a>, <a href="ch07-linux-side.html#where-dt-lives">Chapter 7</a></div>
+</div>
+
+<div class="term" id="phandle">
+<h3>phandle ("pointer handle")</h3>
+<dl>
+<dt>What it is</dt><dd>An integer ID the device-tree build assigns to a node that has a label (<code>fpgadma:</code>, <code>fpgalsram:</code>), so other nodes can reference it (<code>interrupt-parent = &lt;&amp;plic&gt;</code>).</dd>
+<dt>What it does</dt><dd>It is how overlays and cross-references find nodes by name. A node <i>without</i> a label gets no phandle — and <code>fabric-bus@40000000</code> has none, which is why the counter overlay must target it by <code>target-path</code> instead of <code>&amp;label</code>. (Its five children do carry phandles, 0x3e&ndash;0x42, verified Dec 18.)</dd>
+<dt>Where it appears</dt><dd>DT source and compiled blobs; overlay fragments; <code>/proc/device-tree/*/phandle</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#device-tree-overlay">device tree overlay</a>, <a href="ch07-linux-side.html#where-dt-lives">Chapter 7</a></div>
+</div>
+
+<div class="term" id="modalias">
+<h3>modalias</h3>
+<dl>
+<dt>What it is</dt><dd>A device's driver-match signature string. For a DT device it is derived from its <code>compatible</code> string (e.g. <code>of:NcounterT&lt;null&gt;Cmycompany,counter</code>).</dd>
+<dt>What it does</dt><dd><code>MODULE_DEVICE_TABLE(of, ids)</code> in a driver emits matching <code>alias</code> lines into <code>/lib/modules/.../modules.alias</code>; udev reads a device's modalias and autoloads the module that claims it. Debug value: <code>cat /sys/bus/platform/devices/60020000.counter/modalias</code> shows what the device is looking for.</dd>
+<dt>Where it appears</dt><dd><code>/sys/bus/*/devices/*/modalias</code>; the driver's <code>of_match_table</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch12-ip-reality-platform-bus.html#binding">Chapter 12, "How the match actually happens"</a></div>
+</div>
+
+<div class="term" id="probe">
+<h3>probe()</h3>
+<dl>
+<dt>What it is</dt><dd>The driver callback the kernel calls when a device binds to a driver that matches it — for platform devices, <code>int (*probe)(struct platform_device *pdev)</code>.</dd>
+<dt>What it does</dt><dd>Maps the device's registers (<code>devm_platform_ioremap_resource()</code> turns the DT <code>reg</code> into a kernel virtual address), claims resources, and makes the device usable. Using <code>devm_*</code> APIs ties teardown to the device, so the driver rarely needs an explicit remove path. Bind/unbind by hand with <code>echo &lt;device&gt; &gt; /sys/bus/platform/drivers/&lt;drv&gt;/{bind,unbind}</code>.</dd>
+<dt>Where it appears</dt><dd>Every Linux driver; the counter's minimal example is in <a href="ch12-ip-reality-platform-bus.html#binding">ch12</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#platform-driver">platform driver</a>, <a href="ch12-ip-reality-platform-bus.html#binding">Chapter 12</a></div>
+</div>
+
+<footer style="margin-top:3rem">
+<p><a href="index.html">← Back to index</a></p>
+</footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 3 — SmartDesign &amp; AXI Concepts — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 3 — SmartDesign &amp; AXI Concepts</h1>
+<p class="sub">The mental model for how Libero designs are composed, and what AXI actually is at the wire level.</p>
+
+<h2>What a SmartDesign is</h2>
+<p>A SmartDesign can contain:</p>
+<ul>
+<li>External ports</li>
+<li>Instances of other components or IP cores</li>
+<li>Internal signal connections</li>
+<li>Constants</li>
+<li>Configuration and associated metadata</li>
+</ul>
+<p>It can be a simple interface wrapper or a complex hardware subsystem, and it can be instantiated inside another SmartDesign. Components can also be connected inside the same SmartDesign.</p>
+
+<div class="q"><b>User's mental model (agreed, with refinements):</b> "A SmartDesign is where you declare all of your interfaces… you instantiate one of those, and then you have to connect the ports up between multiple SmartDesigns. It's a lot like classical AUTOSAR."</div>
+
+<h2>The AUTOSAR analogy</h2>
+<table>
+<tr><th>Software/AUTOSAR</th><th>Hardware/Libero</th></tr>
+<tr><td>Component definition</td><td>SmartDesign or IP component</td></tr>
+<tr><td>Component instance</td><td>Instantiated SmartDesign/IP</td></tr>
+<tr><td>Port</td><td>Hardware interface endpoint</td></tr>
+<tr><td>Connector</td><td>Signal/interface connection</td></tr>
+<tr><td>Composition</td><td>Parent SmartDesign containing child components</td></tr>
+</table>
+<p><b>Important difference:</b> hardware connections ultimately describe actual signal connectivity and logic, not merely abstract software communication contracts.</p>
+
+<h2>Three kinds of ports</h2>
+<table>
+<tr><th>Port type</th><th>Meaning</th><th>Example</th></tr>
+<tr><td>Scalar port</td><td>One-bit signal</td><td><code>ACLK</code>, <code>ARESETN</code></td></tr>
+<tr><td>Bus port</td><td>Multi-bit vector</td><td><code>WDATA[63:0]</code></td></tr>
+<tr><td>Bus interface (bif)</td><td>Protocol-defined grouping of signals</td><td><code>AXI4mmaster0</code></td></tr>
+</table>
+<p>A clock is electrically a one-bit signal; its special significance comes from sequential logic use and timing metadata/constraints. Libero can attach clock-related metadata beyond raw bit width.</p>
+
+<h2>Key Tcl commands</h2>
+<h3><code>sd_connect_pins</code></h3>
+<p>Creates a common net connecting the named pins; multiple pins in one command share a signal. Useful for clock/reset fan-out:</p>
+<pre><code>sd_connect_pins -sd_name ${sd_name} \
+    -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK"}</code></pre>
+
+<h3><code>sd_create_pin_slices</code></h3>
+<p>Selects bits from a vector pin — conceptually <code>wire irq = INTERRUPT[0];</code>:</p>
+<pre><code>sd_create_pin_slices -sd_name ${sd_name} \
+    -pin_name {DMA_CONTROLLER:INTERRUPT} -pin_slices {[0:0]}</code></pre>
+
+<h3><code>sd_create_bif_port</code></h3>
+<p>Declares a protocol bus-interface port with an IP-XACT role and signal mapping, e.g. the <code>AXI4mmaster0</code> declaration with <code>AMBA:AMBA4:AXI4:r0p0_0</code> and role <code>mirroredMaster</code>. The declaration groups protocol signals and tells Libero how to interpret their roles — it does <b>not</b> instantiate the AXI hardware.</p>
+
+<div class="hyp"><b>Caution on <code>mirroredMaster</code>:</b> its precise meaning should be interpreted relative to the IP-XACT interface definition. Do not infer the overall transaction topology solely from the interface name.</div>
+
+<h2>Macros: <code>sd_instantiate_macro</code></h2>
+<p>So far we've seen <code>sd_instantiate_component</code> — instantiating a whole IP core or child SmartDesign. But designs also need small bits of glue logic: an AND gate here, a clock buffer there. That's what a <b>macro</b> is: a <b>primitive, pre-built logic function shipped with Libero</b> (gates, clock buffers, I/O buffers, multiplexers). No configuration parameters, no IP-XACT declaration — you instantiate it and wire its pins.</p>
+
+<h3>The command and its arguments</h3>
+<pre><code>sd_instantiate_macro -sd_name ${sd_name} \
+    -macro_name {AND3} \
+    -instance_name {AND3_0}</code></pre>
+
+<table>
+<tr><th>Argument</th><th>Meaning</th><th>How to read the value</th></tr>
+<tr><td><code>-sd_name</code></td><td>Which SmartDesign this instance lives in</td><td>Always <code>${sd_name}</code> — the Tcl variable set at the top of every script (<code>set sd_name {FIC_0_PERIPHERALS}</code>). Same in every command.</td></tr>
+<tr><td><code>-macro_name</code></td><td><b>Which primitive</b> to instantiate</td><td>The macro's function name: <code>AND2</code>, <code>AND3</code>, <code>AND4</code>, <code>OR2</code>, <code>BIBUF</code>, <code>CLKINT</code>, etc. The name encodes the logic: <code>AND3</code> = 3-input AND, <code>OR2</code> = 2-input OR, <code>BIBUF</code> = bidirectional buffer.</td></tr>
+<tr><td><code>-instance_name</code></td><td><b>The name you give this particular instance</b></td><td>Arbitrary, but must be unique within the SmartDesign. By convention it's <code>&lt;MACRO&gt;_&lt;purpose&gt;</code> or <code>&lt;MACRO&gt;_&lt;n&gt;</code> — e.g. <code>AND3_0</code> (the first AND3), <code>OR2_LED1</code> (the OR2 that drives LED1), <code>AND4_FABRIC_PLL_POWERDOWN</code> (the AND4 involved in fabric PLL powerdown). The name is what you use in <code>sd_connect_pins</code> to refer to this instance's pins.</td></tr>
+</table>
+
+<h3>How to parse the strings</h3>
+<p>Three string conventions appear throughout the Tcl scripts and are worth internalizing:</p>
+<ol>
+<li><b><code>{...}</code> braces</b> group Tcl lists/words. <code>-pin_names {"A" "B" "C"}</code> is a list of three quoted pin names. The braces prevent Tcl from interpreting spaces or special characters.</li>
+<li><b><code>INSTANCE:PIN</code></b> — the colon separates an instance name from one of its pins. <code>AND3_0:A</code> = pin A of instance <code>AND3_0</code>. For a top-level SmartDesign port (no instance), there's no colon: <code>"ACLK"</code> is the port itself.</li>
+<li><b><code>[msb:lsb]</code> bit ranges</b> select slices of vector pins: <code>GPIO_OUT[0:0]</code> = bit 0 of the <code>GPIO_OUT</code> vector; <code>MSS_INT_F2M[2:2]</code> = bit 2. A scalar pin is just <code>[0:0]</code>-equivalent; the range syntax is for vectors.</li>
+</ol>
+<p>Put together: <code>sd_connect_pins -pin_names {"OR2_LED1:A" "FIC_3_PERIPHERALS_0:GPIO_OUT[0:0]"}</code> means "connect pin A of instance OR2_LED1 to bit 0 of the GPIO_OUT vector on instance FIC_3_PERIPHERALS_0 — they become one net."</p>
+
+<h3>Real examples from the repo</h3>
+<p><b>Example 1 — reset combining</b> (<a href="repo/script_support/components/CLOCKS_AND_RESETS.tcl#L27"><code>CLOCKS_AND_RESETS.tcl:27</code></a>, connections at <a href="repo/script_support/components/CLOCKS_AND_RESETS.tcl#L99">lines 99–102</a>):</p>
+<pre><code>sd_instantiate_macro -sd_name ${sd_name} -macro_name {AND3} -instance_name {AND3_0}
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND3_0:A" "EXT_RST_N" "MSS_RESETN" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND3_0:B" "MSS_DLL_LOCKS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND3_0:C" "MSS_TO_FABRIC_RESETN" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND3_0:Y" "RESET_FIC_0_CLK:EXT_RST_N" ... }</code></pre>
+<p>Reading this: an AND3 named <code>AND3_0</code> whose inputs A/B/C are the external reset, the MSS DLL-lock status, and the MSS-to-fabric reset; its output Y fans out to the four FIC reset blocks. The hardware meaning: <b>the fabric only comes out of reset when all three conditions are true</b> — external reset released, MSS clocks locked, and MSS→fabric reset deasserted. The macro name (<code>AND3</code>) tells you the logic; the connections tell you the policy.</p>
+
+<p><b>Example 2 — LED drive</b> (<a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L190"><code>MPFS_DISCOVERY_KIT.tcl:190</code></a>, connections at <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl#L265">lines 265, 285, 324</a>):</p>
+<pre><code>sd_instantiate_macro -sd_name ${sd_name} -macro_name {OR2} -instance_name {OR2_LED1}
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[0:0]" "OR2_LED1:A" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"LED1" "OR2_LED1:Y" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_17" "OR2_LED1:B" }</code></pre>
+<p>Reading this: each board LED gets its own OR2. Input A is the fabric's GPIO bit 0 (from FIC3), input B is an MSS GPIO line; the output Y drives the physical LED pin. The hardware meaning: <b>either the fabric or the MSS can light the LED</b> — the OR combines two possible sources onto one physical pin. Note the instance name <code>OR2_LED1</code> encodes its purpose, and the pin names use both conventions: <code>OR2_LED1:A</code> (instance:pin) and <code>GPIO_OUT[0:0]</code> (vector slice).</p>
+
+<p><b>Example 3 — bidirectional I/O</b> (<a href="repo/script_support/components/CORE_I2C_C0_0_WRAPPER.tcl#L49"><code>CORE_I2C_C0_0_WRAPPER.tcl:49–50</code></a>):</p>
+<pre><code>sd_instantiate_macro -sd_name ${sd_name} -macro_name {BIBUF} -instance_name {COREI2C_C0_0_SCL_BIBUF}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {COREI2C_C0_0_SCL_BIBUF:D} -value {GND}</code></pre>
+<p>A <code>BIBUF</code> is a bidirectional buffer for I2C's open-drain SCL/SDA lines. Note the new command here: <code>sd_connect_pins_to_constant</code> ties a pin to a fixed value (<code>GND</code> = logic 0, <code>VCC</code> = logic 1). Constants are how you hard-wire a pin instead of connecting it to a signal.</p>
+
+<div class="hyp"><b>Hypothesis (unverified):</b> the BIBUF's <code>D</code> pin tied to GND relates to its input/output enable behavior — the exact pin functions (A, Y, E, D) should be confirmed against the Libero macro documentation before relying on this. What IS verified from the file: SCLI connects to Y, SCLO connects to E, and D is tied to GND.</div>
+
+<h3>Macro vs. component: when to use which</h3>
+<table>
+<tr><th></th><th>Macro (<code>sd_instantiate_macro</code>)</th><th>Component (<code>sd_instantiate_component</code>)</th></tr>
+<tr><td>What it is</td><td>Primitive logic function (gate, buffer, mux)</td><td>IP core or child SmartDesign</td></tr>
+<tr><td>Configuration</td><td>None — fixed function</td><td>Parameters via <code>create_and_configure_core</code> or component config</td></tr>
+<tr><td>Defined where</td><td>Built into Libero</td><td>Its own .tcl file / IP catalog</td></tr>
+<tr><td>Examples here</td><td><code>AND3</code>, <code>OR2</code>, <code>BIBUF</code>, <code>CLKINT</code></td><td><code>DMA_CONTROLLER</code>, <code>FIC0_INITIATOR</code>, <code>MSS_LSRAM</code></td></tr>
+</table>
+<p>Rule of thumb: if the thing has parameters or a bus interface, it's a component. If it's a fixed-function logic primitive with a handful of pins, it's a macro. Our future counter will be a <b>component</b> (custom RTL with an AXI interface), not a macro — but macros are everywhere in the glue logic around it.</p>
+
+<h2>What AXI actually is</h2>
+<p>AXI is a <b>parallel hardware interface</b>, not a packetized interface like PCIe or Ethernet. A one-bit VALID or READY signal doesn't require a packet or TLP — it operates concurrently with address/data signals. That's why an AXI interface is dozens of individual wires grouped into a bus interface, rather than one "channel" carrying framed data.</p>
+
+<p>The master-side signal group observed in <code>FIC_0_PERIPHERALS</code> includes:</p>
+<ul>
+<li>Addresses: <code>ARADDR[37:0]</code>, <code>AWADDR[37:0]</code></li>
+<li>Data: <code>WDATA[63:0]</code>, <code>WSTRB[7:0]</code></li>
+<li>IDs: <code>ARID[7:0]</code>, <code>AWID[7:0]</code> (8-bit response IDs)</li>
+<li>Bursts: <code>ARLEN[7:0]</code>, <code>AWLEN[7:0]</code>, <code>ARBURST[1:0]</code>, <code>AWBURST[1:0]</code>, <code>ARSIZE[2:0]</code>, <code>AWSIZE[2:0]</code></li>
+<li>Handshake: <code>ARVALID</code>, <code>AWVALID</code>, <code>WVALID</code>, <code>BREADY</code>, <code>RREADY</code></li>
+</ul>
+
+<div class="fact"><b>Fact:</b> the presence of IDs, burst lengths, burst types, and the full signal set means this is <b>full AXI4</b>, not AXI4-Lite. Do not assume Lite merely because our future counter is simple. <b>This is now settled (Dec 13):</b> the counter is a full-AXI4 slave, because that is what the interconnect's slave ports are configured as &mdash; see the correction below.</div>
+
+<h2>Master vs. slave: the two sides of AXI</h2>
+<p>Every AXI interface has two roles:</p>
+<ul>
+<li><b>Master</b> (initiator): starts transactions by sending addresses and data. In this design, the CPU (via the MSS) is the master.</li>
+<li><b>Slave</b> (target/responder): receives transactions and responds. Your counter will be a slave.</li>
+</ul>
+
+<p>The crossbar (<code>CoreAXI4INTERCONNECT</code>) is a router: it forwards transactions from master to slave based on address. But it speaks AXI on both sides — your slave must speak AXI too, or the transactions fail.</p>
+
+<div class="fact"><b>Why this matters:</b> if you want your counter to be accessible from Linux via memory-mapped I/O, <b>your FPGA code must implement the AXI slave protocol</b>. This isn't optional — it's the price of admission for any FPGA peripheral you want software to talk to. See <a href="ch09-axi-slave-protocol.html">Chapter 9: The AXI Slave Protocol</a> for the full details.</div>
+
+<h2>AXI4 vs. AXI4-Lite</h2>
+<p>AXI has two main variants:</p>
+
+<table>
+<tr><th>Feature</th><th>AXI4 (full)</th><th>AXI4-Lite</th></tr>
+<tr><td>Bursts (multiple beats per transaction)</td><td>Yes</td><td>No — single beat only</td></tr>
+<tr><td>Out-of-order responses</td><td>Yes</td><td>No — in-order only</td></tr>
+<tr><td>Exclusive access (atomics)</td><td>Yes</td><td>No</td></tr>
+<tr><td>Complexity</td><td>High (~500+ lines Verilog)</td><td>Low (~100-200 lines Verilog)</td></tr>
+<tr><td>Use case</td><td>High-performance DMA, memory controllers</td><td>Simple register peripherals</td></tr>
+</table>
+
+<div class="hyp" style="border-left-color:#a33"><b>Correction (Dec 13) &mdash; this book previously said "use AXI4-Lite; the interconnect adapts automatically." That was wrong, and it cost two days.</b> What actually happens: the <code>CoreAXI4INTERCONNECT</code> slave ports in this design are configured as <b>full AXI4</b> (<code>SLAVE0_DATA_WIDTH:32</code> etc. control data width, not the protocol). There is no automatic Lite adaptation on these ports. Worse, <b>a "single" CPU register read does not necessarily arrive as a single beat</b>: the interconnect sits between a 64-bit master and a 32-bit slave, and it splits accesses into <b>multi-beat bursts</b> (<code>ARLEN&nbsp;=&nbsp;1</code> was observed for an ordinary 32-bit <code>devmem2</code> read). A slave that only answers when <code>LEN==0</code> therefore <b>never answers at all</b>, and because AXI has no "not ready, retry later" timeout, the CPU hangs forever (see <a href="ch09-axi-slave-protocol.html#bursts">Chapter 9</a>). <b>Design your slave for bursts from the start</b>: honour <code>LEN</code>, count beats, assert <code>RLAST</code> on the final one.</div>
+
+<h2>Width oddities (now explained)</h2>
+<ul>
+<li><b>Address width: 38 bits on the master side, 32 on each slave.</b> The master port must describe the whole fabric address space (which includes windows well above 4&nbsp;GiB); each peripheral only needs its own 32-bit slice. The interconnect truncates to the slave's width after decoding. Our peripherals all live below <code>0x8000_0000</code>, so 32 bits is plenty.</li>
+<li><b>IDs: 8 bits master-side, 9 bits on some slave-side parameters.</b> The extra bit is the interconnect's own bookkeeping for routing responses through width-adaptation paths — the harmless <code>SLAVE2_AWID[0-8]</code>-vs-<code>AWID[0-7]</code> warning at build time comes from exactly this. The design builds and runs; the warning is benign.</li>
+</ul>
+
+<div class="nav">
+<a href="ch02-environment.html">← Chapter 2</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch04-fic0-topology.html">Chapter 4: The FIC0 Topology →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+</body>
+</html>

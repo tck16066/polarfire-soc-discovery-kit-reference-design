@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 2 — Hardware &amp; Software Environment — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 2 — Hardware &amp; Software Environment</h1>
+<p class="sub">The machines, the board, the tools, and how to reach everything.</p>
+
+<h2>Development hardware</h2>
+<table>
+<tr><th>Item</th><th>Detail</th></tr>
+<tr><td>Board</td><td>Microchip PolarFire SoC Discovery Kit (MPFS095T-1FCSG325E), hostname <code>mpfs-disco-kit</code></td></tr>
+<tr><td>CPU</td><td>RISC-V SiFive U54-MC (rv64imafdc, sv39 MMU), 5 harts</td></tr>
+<tr><td>Board OS</td><td>Microchip Distro 1.0, Linux 6.18.17, riscv64. Boots from a <b>microSD card</b> (<code>/dev/mmcblk0</code>, SDHC, 28.2&nbsp;GB), not eMMC. Layout: p1 vfat (<code>boot.scr</code>, <code>fitImage</code>, <code>uboot.env</code>), p2 8&nbsp;MB HSS/U-Boot payload, p3 rootfs.</td></tr>
+<tr><td>Board IP</td><td>192.168.1.233 (DHCP on <code>end0</code> — may change; check <code>ip neigh</code> on thinkpad or router leases)</td></tr>
+<tr><td>Board SSH</td><td><code>root@192.168.1.233</code>, empty password</td></tr>
+<tr><td>Console UART</td><td>Board <code>/dev/ttyS1</code> @ 115200; on thinkpad appears as <code>/dev/ttyUSB2</code> (FlashPro5), only when board is powered</td></tr>
+<tr><td>Power control</td><td>Matter smart plug via <code>chip-tool</code>; scripts <code>~/fpga_on.sh</code> / <code>~/fpga_off.sh</code> on thinkpad (~2.5 s each); Linux is reachable ~60&ndash;90&nbsp;s after power-on (the plug switches instantly; the SoC boot takes the time)</td></tr>
+</table>
+
+<div class="hyp"><b>Power-off rule (hard):</b> <code>fpga_off.sh</code> only after a safe <code>poweroff</code> on the board, or when the board is unreachable by BOTH SSH and UART. Never cut power as a first resort — unexpected power loss during an SD-card write can corrupt the filesystem.</div>
+
+<h2>Development machines</h2>
+<p>Three machines share the work. Knowing which one does what saves a lot of confusion when a command "does nothing":</p>
+<table>
+<tr><th>Item</th><th>Detail</th></tr>
+<tr><td><b>Xeon build machine</b></td><td>Fedora 42, user <code>tckemp</code> (192.168.1.152), 18 cores / 36 threads. Runs <b>Libero</b> (synthesis, place-and-route, bitstream/job generation) — this is where builds happen, because builds are CPU-bound and take ~25&ndash;30 min end to end. Fetches its license from the thinkpad.</td></tr>
+<tr><td><b>ThinkPad (license + flash)</b></td><td>Ubuntu 22.04, user <code>tkemp</code> (192.168.1.244). Runs the Libero <b>license server</b> (<code>LM_LICENSE_FILE=1702@tkemp-ThinkPad-T450s</code>) and has the <b>FlashPro5 programmer</b> attached, so it is where <code>FPExpress</code> flashes the board.</td></tr>
+<tr><td>Mac (this book / cockpit)</td><td>Where the tutorial book lives and where sessions are driven from; SSHes into both Linux machines.</td></tr>
+<tr><td>Libero (thinkpad copy)</td><td>Microchip Libero SoC 2026.1 at <code>/usr/local/microchip/Libero_SoC_2026.1/Libero_SoC</code> — present, but builds run on the Xeon</td></tr>
+<tr><td>Libero</td><td>Microchip Libero SoC 2026.1 at <code>/usr/local/microchip/Libero_SoC_2026.1/Libero_SoC</code></td></tr>
+<tr><td>Simulators (thinkpad)</td><td><code>iverilog</code>, <code>verilator</code>, <code>yosys</code> all at <code>/usr/bin/</code> — use for fast syntax-check/sim iteration before full Libero builds</td></tr>
+<tr><td>Repository</td><td><code>~/fpga/src/polarfire-soc-discovery-kit-reference-design</code> on the <b>Xeon</b> (fork: <code>tck16066/...</code>, branch <code>counter-peripheral</code>; pins: hardware tag <code>v2026.10</code> / commit <code>a84023d1</code>)</td></tr>
+<tr><td>Key files</td><td><code>script_support/components/MPFS_DISCOVERY_KIT.tcl</code> (parent SmartDesign)<br>
+<code>script_support/components/FIC_0_PERIPHERALS.tcl</code><br>
+<code>script_support/components/FIC0_INITIATOR.tcl</code> (the interconnect)<br>
+<code>script_support/components/MSS_LSRAM.tcl</code><br>
+<code>script_support/components/MSS_WRAPPER.tcl</code></td></tr>
+</table>
+
+<div class="hyp"><b>Caution:</b> the component directory contains <i>alternative</i> FIC0_INITIATOR scripts (<code>additional_configurations/Vectorblox/</code>, <code>AXI4_STREAM_DATA_GENERATOR/</code>, <code>smarthls/</code>). The default reference-design implementation is <code>script_support/components/FIC0_INITIATOR.tcl</code>. Don't accidentally switch to an alternative configuration.</div>
+
+<h2>Already completed (do not revisit)</h2>
+<p>Libero installation; USB/serial enumeration; SD card imaging; HSS programming; Linux boot; UART console access. All done before this tutorial series began.</p>
+
+<h2>Access cheat-sheet</h2>
+<pre><code># Board one-shot
+ssh root@192.168.1.233 'uptime'
+# Board power
+ssh tkemp@192.168.1.244 '~/fpga_on.sh'   # on
+ssh tkemp@192.168.1.244 '~/fpga_off.sh'  # off (only per the rule above)
+# UART boot watch (board powered; MUST set 115200 raw first)
+ssh tkemp@192.168.1.244 'stty -F /dev/ttyUSB2 115200 raw -echo; timeout 5 cat /dev/ttyUSB2'
+# Find board IP if it moved
+ssh tkemp@192.168.1.244 'ip neigh | grep 192.168.1'</code></pre>
+
+<h2>Status note (Dec 5, 2026 — historical)</h2>
+<p>Board was found <b>powered off</b>: no <code>/dev/ttyUSB*</code> on the thinkpad, no UART output, SSH timeout. The stale ARP entry for .233 shows the Microchip OUI MAC, so the address is still its lease — it just needs a power-on when we want to inspect the live device tree.</p>
+
+<div class="nav">
+<a href="ch01-objective.html">← Chapter 1</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch03-smartdesign.html">Chapter 3: SmartDesign &amp; AXI →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+</body>
+</html>

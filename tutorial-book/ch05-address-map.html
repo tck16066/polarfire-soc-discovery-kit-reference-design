@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 5 — The Address Map — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+.snippet .hl{background:#f9e2af33;border-radius:3px;padding:0 2px}
+.xref{background:var(--accent2);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin:1rem 0}
+.xref h4{margin:0 0 .5rem;color:var(--accent);font-size:.95rem}
+.xref table{margin:0}
+.xref td:first-child{font-family:ui-monospace,monospace;font-size:.85rem;white-space:nowrap}
+tr.connected td{background:var(--okbg)!important}
+tr.free td{background:#f0f7ff!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 5 — The Address Map</h1>
+<p class="sub">Why slave ports need addresses, where the address ranges live in the FIC0 design, and how this connects to writing a Linux driver for your counter.</p>
+
+<h2>Why addresses matter: the memory-mapped I/O model</h2>
+<p>In software, you've worked with memory-mapped I/O: a device's registers appear at specific physical addresses, and you <code>ioremap()</code> a range in your driver to read/write them. The hardware side of this model is <b>address decoding</b>: when the CPU issues a transaction to address <code>0x60010000</code>, something must decide "that address belongs to the DMA controller's control registers" and route the transaction there.</p>
+
+<p>On the PolarFire SoC, the <a href="glossary.html#fic0-initiator"><code>FIC0_INITIATOR</code></a> is a <a href="glossary.html#coreaxi4interconnect">crossbar switch</a> (<code>CoreAXI4INTERCONNECT</code>). It has one master port (connected to the CPU via the MSS) and up to 32 slave ports (connected to peripherals). <b>The crossbar routes transactions by address</b>: when the CPU writes to <code>0x60012345</code>, the crossbar looks up which slave port owns that range and forwards the transaction there.</p>
+
+<div class="fact"><b>Key insight:</b> the address ranges aren't arbitrary — they're how the hardware implements the memory-mapped I/O model you already know from software. Each slave port gets a range; the crossbar decodes addresses and routes accordingly. Your counter will need a slave port with an address range, and Linux will need to know that range to <code>ioremap()</code> it.</div>
+
+<h2>The architecture: who does what</h2>
+<p>The FIC0 design splits address assignment and component wiring across two files:</p>
+
+<table>
+<tr><th>File</th><th>Role</th><th>What it configures</th></tr>
+<tr><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a></td><td>The crossbar itself</td><td>Address ranges for each slave port (<code>SLAVE*_START_ADDR</code> / <code>SLAVE*_END_ADDR</code>)</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a></td><td>The subsystem that uses the crossbar</td><td>Wires slave ports to actual components (e.g., slave0 → DMA_CONTROLLER)</td></tr>
+</table>
+
+<p><b>Analogy:</b> think of the crossbar as a network switch with 32 ports. The address ranges are like IP subnet assignments — they tell the switch which port to forward packets to. The subsystem file is like the cable connections — it plugs actual devices into those ports.</p>
+
+<h2>The investigation: finding the address parameters</h2>
+<p>The question that started this chapter: <i>where are the address ranges defined?</i> The crossbar's core parameters showed <code>SLAVE*_DATA_WIDTH</code> entries but no obvious <code>ADDR</code>/<code>BASE</code>/<code>MASK</code> fields. The investigation:</p>
+
+<ol>
+<li>Searched <a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a> for address-related patterns (<code>address.*segment|assign.*address|configure.*address|address_space</code>) → <b>no hits</b>.</li>
+<li>Same search on parent <a href="repo/script_support/components/MPFS_DISCOVERY_KIT.tcl"><code>MPFS_DISCOVERY_KIT.tcl</code></a> → <b>no hits</b>.</li>
+<li>Broadened: found <a href="repo/script_support/components/FIC_3_ADDRESS_GENERATION.tcl"><code>FIC_3_ADDRESS_GENERATION.tcl</code></a> and files named <code>FIC_3_0x4000_0xxx.tcl</code> — but those are the <b>FIC3/APB</b> pattern (APB decoding as a separate SmartDesign), not applicable to FIC0/AXI.</li>
+<li>Searched <a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a> directly for <code>addr|base|mask|offset|decode</code> → <b>found it</b>: <code>SLAVE*_START_ADDR</code> / <code>SLAVE*_END_ADDR</code> parameters, <a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1142">lines 1142–1455</a>.</li>
+</ol>
+
+<div class="fact"><b>Lesson:</b> the original "no address parameters" finding was a <b>false negative</b> — the search vocabulary didn't match the literal parameter names <code>START_ADDR</code>/<code>END_ADDR</code>. Negative grep results only rule out what the pattern could match, nothing more.</div>
+
+<div class="fact"><b>Resolution:</b> FIC0 address decoding is configured via <code>SLAVE*_START_ADDR</code> / <code>SLAVE*_END_ADDR</code> (plus <code>_UPPER</code> variants, all <code>0x0</code>) directly on the <code>CoreAXI4INTERCONNECT</code> core parameters in <a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>script_support/components/FIC0_INITIATOR.tcl</code></a>. There is no separate FIC0 address-generation SmartDesign.</div>
+
+<h2>The actual file contents</h2>
+<p>Source: <a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1138"><code>script_support/components/FIC0_INITIATOR.tcl</code></a>, <a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1138">lines 1138–1170</a> (the slave0/1/2 parameter blocks):</p>
+<pre><code>"SLAVE0_CHAN_RS:true"  \
+"SLAVE0_CLOCK_DOMAIN_CROSSING:false"  \
+"SLAVE0_DATA_WIDTH:32"  \
+"SLAVE0_DWC_DATA_FIFO_DEPTH:16"  \
+"SLAVE0_END_ADDR:0x6001ffff"  \
+"SLAVE0_END_ADDR_UPPER:0x0"  \
+"SLAVE0_READ_INTERLEAVE:false"  \
+"SLAVE0_START_ADDR:0x60010000"  \
+"SLAVE0_START_ADDR_UPPER:0x0"  \
+"SLAVE0_TYPE:1"  \
+"SLAVE1_CHAN_RS:true"  \
+"SLAVE1_CLOCK_DOMAIN_CROSSING:false"  \
+"SLAVE1_DATA_WIDTH:64"  \
+"SLAVE1_DWC_DATA_FIFO_DEPTH:16"  \
+"SLAVE1_END_ADDR:0x60000fff"  \
+"SLAVE1_END_ADDR_UPPER:0x0"  \
+"SLAVE1_READ_INTERLEAVE:false"  \
+"SLAVE1_START_ADDR:0x60000000"  \
+"SLAVE1_START_ADDR_UPPER:0x0"  \
+"SLAVE1_TYPE:0"  \
+"SLAVE2_CHAN_RS:true"  \
+"SLAVE2_CLOCK_DOMAIN_CROSSING:false"  \
+"SLAVE2_DATA_WIDTH:32"  \
+"SLAVE2_DWC_DATA_FIFO_DEPTH:16"  \
+"SLAVE2_END_ADDR:0x60020470"  \
+"SLAVE2_END_ADDR_UPPER:0x0"  \
+"SLAVE2_READ_INTERLEAVE:false"  \
+"SLAVE2_START_ADDR:0x60020000"  \
+"SLAVE2_START_ADDR_UPPER:0x0"  \
+"SLAVE2_TYPE:1"  \
+...</code></pre>
+<p><b>Note the pattern:</b> each slave gets a block of ~10 parameters. The address range is <code>START_ADDR</code> to <code>END_ADDR</code> (inclusive), with <code>_UPPER</code> variants for addresses above 32 bits (all <code>0x0</code> here, so all ranges fit in 32-bit space). <code>SLAVE*_TYPE</code> varies (0 or 1) — exact semantics not yet established.</p>
+
+<h2>The address-to-component chain</h2>
+<div class="xref">
+<h4>How addresses connect to components</h4>
+<table>
+<tr><th>Address range</th><th>Defined in</th><th>Connected to</th><th>Connection defined in</th></tr>
+<tr class="connected"><td><code>0x60010000–0x6001ffff</code></td><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1145"><code>FIC0_INITIATOR.tcl:1145</code></a><br><code>SLAVE0_START_ADDR</code></td><td><a href="glossary.html#dma"><code>DMA_CONTROLLER:AXI4TargetCtrl_IF</code></a></td><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L231"><code>FIC_0_PERIPHERALS.tcl:~231</code></a><br><code>sd_connect_pins</code></td></tr>
+<tr class="connected"><td><code>0x60000000–0x60000fff</code></td><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1155"><code>FIC0_INITIATOR.tcl:1155</code></a><br><code>SLAVE1_START_ADDR</code></td><td><a href="glossary.html#mss-lsram"><code>MSS_LSRAM:AXI4_Slave</code></a></td><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L232"><code>FIC_0_PERIPHERALS.tcl:~232</code></a><br><code>sd_connect_pins</code></td></tr>
+<tr class="connected"><td><code>0x60020000–0x60020470</code></td><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1165"><code>FIC0_INITIATOR.tcl:1165</code></a><br><code>SLAVE2_START_ADDR</code></td><td><b>COUNTER_AXI_SLAVE</b> (ours — this was the spare the counter claimed)</td><td><code>FIC_0_PERIPHERALS.tcl:~240</code><br><code>sd_connect_pins</code> → <code>AXI4mslave2</code></td></tr>
+<tr class="connected"><td><code>0x60030000–0x60030fff</code></td><td><code>FIC0_INITIATOR.tcl</code> (<code>SLAVE3_*</code>, re-pointed by us)</td><td><b>DEBUG_SLAVE</b> (ours — diagnostic signature block)</td><td><code>FIC_0_PERIPHERALS.tcl</code> → <code>AXI4mslave3</code></td></tr>
+</table>
+<p><b>How to read this:</b> the interconnect's parameter file (<a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a>) assigns address ranges to slave port numbers. The subsystem file (<a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a>) wires those slave port numbers to actual components. A slave port with an address range but no <code>sd_connect_pins</code> entry is configured but unconnected — spare capacity.</p>
+</div>
+
+<h2>The full 32-slave address map</h2>
+<table>
+<tr><th>Slave</th><th>Start</th><th>End</th><th>Size</th><th>Data width</th><th>Status</th></tr>
+<tr class="connected"><td>0</td><td><code>0x60010000</code></td><td><code>0x6001ffff</code></td><td>64 KiB</td><td>32</td><td><b>Connected:</b> <a href="glossary.html#dma">DMA_CONTROLLER</a> control</td></tr>
+<tr class="connected"><td>1</td><td><code>0x60000000</code></td><td><code>0x60000fff</code></td><td>4 KiB</td><td>64</td><td><b>Connected:</b> <a href="glossary.html#mss-lsram">MSS_LSRAM</a></td></tr>
+<tr class="connected"><td>2</td><td><code>0x60020000</code></td><td><code>0x60020470</code></td><td>~1 KiB</td><td>32</td><td><b>Connected (Dec 13):</b> our counter</td></tr>
+<tr class="connected"><td>3</td><td><code>0x60030000</code></td><td><code>0x60030fff</code></td><td>4 KiB</td><td>32</td><td><b>Connected (Dec 13):</b> our debug slave. <i>Reference-design values for slave3 were <code>0x18000000&ndash;0x1fffffff</code>, 64-bit — we re-pointed the port because it was unused.</i></td></tr>
+<tr><td>4</td><td><code>0x20000000</code></td><td><code>0x27ffffff</code></td><td>128 MiB</td><td>32</td><td>Spare</td></tr>
+<tr><td>5</td><td><code>0x28000000</code></td><td><code>0x2fffffff</code></td><td>128 MiB</td><td>64</td><td>Spare</td></tr>
+<tr><td>6</td><td><code>0x30000000</code></td><td><code>0x37ffffff</code></td><td>128 MiB</td><td>32</td><td>Spare</td></tr>
+<tr><td>7</td><td><code>0x38000000</code></td><td><code>0x3fffffff</code></td><td>128 MiB</td><td>64</td><td>Spare</td></tr>
+<tr><td>8</td><td><code>0x40000000</code></td><td><code>0x47ffffff</code></td><td>128 MiB</td><td>32</td><td>Spare</td></tr>
+<tr><td>9</td><td><code>0x48000000</code></td><td><code>0x4fffffff</code></td><td>128 MiB</td><td>64</td><td>Spare</td></tr>
+<tr><td>10</td><td><code>0x50000000</code></td><td><code>0x57ffffff</code></td><td>128 MiB</td><td>32</td><td>Spare</td></tr>
+<tr><td>11</td><td><code>0x58000000</code></td><td><code>0x5fffffff</code></td><td>128 MiB</td><td>64</td><td>Spare</td></tr>
+<tr><td>12</td><td><code>0x90000000</code></td><td><code>0x902fffff</code></td><td>3 MiB</td><td>—</td><td>Spare</td></tr>
+<tr><td>13–31</td><td><code>0x90300000</code>…</td><td>…<code>0x93bfffff</code></td><td>3 MiB each</td><td>—</td><td>Contiguous run of 3 MiB slots, all spare</td></tr>
+</table>
+<p><i>Green rows = connected to a component. Blue row = nearest spare in the same region. Data widths from <code>SLAVE*_DATA_WIDTH</code> parameters; "—" for slaves 12–31 not individually verified.</i></p>
+
+<h2>Address space visualization</h2>
+<div class="diagram">0x0000_0000 ─────────────────────────────────────────────── 0xFFFF_FFFF
+│                                                                    │
+│  0x1800_0000 ┌─────────────────────────────────┐                   │
+│              │  slaves 3-11: 128 MiB each      │                   │
+│              │  (9 slots, all spare)           │                   │
+│  0x5FFF_FFFF └─────────────────────────────────┘                   │
+│                                                                    │
+│  0x6000_0000 ┌──────────┐                                         │
+│              │ slave1   │  4 KiB  ← MSS_LSRAM (CONNECTED)         │
+│              │ 0x60000000-0x60000fff                                    │
+│              ├──────────┤                                         │
+│              │ (gap)    │  ~60 KiB free                          │
+│              ├──────────┤                                         │
+│              │ slave0   │  64 KiB ← DMA_CONTROLLER (CONNECTED)   │
+│              │ 0x60010000-0x6001ffff                                    │
+│              ├──────────┤                                         │
+│              │ slave2   │  ~1 KiB ← COUNTER (CONNECTED)          │
+│              │ 0x60020000-0x60020470                                    │
+│              ├──────────┤                                         │
+│              │ slave3   │  4 KiB  ← DEBUG SLAVE (CONNECTED)      │
+│              │ 0x60030000-0x60030fff                                    │
+│  0x6002_FFFF └──────────┘                                         │
+│                                                                    │
+│  0x9000_0000 ┌─────────────────────────────────┐                   │
+│              │  slaves 12-31: 3 MiB each       │                   │
+│              │  (20 slots, all spare)          │                   │
+│  0x93BF_FFFF └─────────────────────────────────┘                   │
+│                                                                    │
+└────────────────────────────────────────────────────────────────────┘</div>
+
+<h2>What this establishes (and why it matters for your counter)</h2>
+<ul>
+<li><b>Two clusters:</b> a small-peripheral region at <code>0x6000_0000</code> (4–64 KiB slots) and large apertures at <code>0x1800_0000</code>–<code>0x5fff_ffff</code> (128 MiB) plus the <code>0x90xx_xxxx</code> run (3 MiB slots).</li>
+<li><b>The two connected targets are register/SRAM-sized</b> (4 KiB and 64 KiB) — consistent with a register peripheral and small SRAM. <b>Your counter (a handful of 32-bit registers) fits comfortably in a 4 KiB slot.</b></li>
+<li><b>Free space exists</b> in the <code>0x6000_0000</code> region (e.g. <code>0x60021000</code> upward) and the whole <code>0x9...</code> block is available. <b>Your counter's range will be chosen at integration time</b> — you'll pick a free slave port and assign it a range.</li>
+<li><b>Data widths vary per slave</b> (slave0: 32-bit, slave1: 64-bit, alternating) — the interconnect adapts widths. Our counter is 32-bit. <b>The width adaptation has consequences:</b> the master side is 64-bit, so the interconnect splits accesses to a 32-bit slave into <b>multi-beat bursts</b> (<code>ARLEN=1</code> observed for a plain 32-bit read). A slave must therefore handle bursts even though the CPU issued "one" read — see <a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>. This is the bug that hung the bus for days.</li>
+</ul>
+
+<h2>The connection to Linux: why this matters for your driver</h2>
+<p>Here's the full chain, from hardware to your driver code:</p>
+
+<ol>
+<li><b>Hardware (FPGA):</b> the counter is added to <code>FIC_0_PERIPHERALS</code>, connected to slave port 2, and given the range <code>0x60020000–0x60020470</code> in <code>FIC0_INITIATOR.tcl</code> (all done &mdash; this is the real range, not an example).</li>
+<li><b>Device tree (Linux):</b> You add a node to the device tree describing that address range, e.g.:
+<pre><code>counter@60020000 {
+    compatible = "mycompany,counter";
+    reg = &lt;0x60020000 0x1000&gt;;  /* address, size */
+};</code></pre>
+</li>
+<li><b>Driver (Linux):</b> Your platform driver's probe function calls <code>ioremap()</code> to map that physical address into kernel virtual address space:
+<pre><code>static int counter_probe(struct platform_device *pdev) {
+    struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+    void __iomem *regs = devm_ioremap_resource(&pdev->dev, res);
+    /* Now you can read/write counter registers: */
+    u32 count = readl(regs + COUNTER_OFFSET);
+}</code></pre>
+</li>
+</ol>
+
+<div class="fact"><b>The critical link:</b> the hardware map (FIC0 address ranges) and the software map (device tree <code>reg</code> properties) <b>must agree</b>. If the hardware assigns <code>0x60021000</code> but the device tree says <code>0x60022000</code>, your driver's <code>ioremap()</code> will map the wrong physical address and you'll read garbage or fault.</div>
+
+<h2>Resolved since (Dec 13) &mdash; and what remains</h2>
+<ul>
+<li><b>Slave port and range:</b> slave2, <code>0x60020000&ndash;0x60020470</code> (32-bit). It was already configured as a spare in the reference design, so integration reused it and only had to raise <code>NUM_SLAVES</code> to cover the newly connected ports.</li>
+<li><b>AXI4 vs. AXI4-Lite:</b> full AXI4. The interconnect's slave ports are full AXI4; "Lite" is not an option on this design without reconfiguring the IP.</li>
+<li><b>Device tree:</b> still to do (yours). The hardware map is settled; the software map must now state the same numbers (<a href="ch07-linux-side.html">Chapter 7</a>).</li>
+</ul>
+
+<div class="nav">
+<a href="ch04-fic0-topology.html">← Chapter 4</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch06-mss-lsram.html">Chapter 6: MSS_LSRAM →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

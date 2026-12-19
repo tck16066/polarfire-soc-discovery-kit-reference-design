@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 11 — From SmartDesign to Bitstream — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 11 — From SmartDesign to Bitstream</h1>
+<p class="sub">How a SmartDesign block diagram becomes a running design on the board, how your custom Verilog gets pulled in, and the two registration steps that fail with misleading errors. Grounded in the actual <code>MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl</code>.</p>
+
+<h2>The big picture — five stages</h2>
+<div class="diagram">┌─────────────────────────────────────────────────────────────────────────┐
+│  1. PROJECT CREATION          new_project -family PolarFireSoC ...     │
+│     (Libero Tcl command)       -die MPFS095T -package FCSG325 ...      │
+├─────────────────────────────────────────────────────────────────────────┤
+│  2. HDL + COMPONENT IMPORT    import_files -hdl_source counter.v       │
+│     (Libero Tcl commands)      create_hdl_core + hdl_core_add_bif      │
+│                                sd_instantiate_component ...            │
+├─────────────────────────────────────────────────────────────────────────┤
+│  3. SYNTHESIS                  run_tool -name {SYNTHESIZE}             │
+│     (Verilog → gate-level)     (maps your RTL to LUTs, FFs, DSPs)     │
+├─────────────────────────────────────────────────────────────────────────┤
+│  4. PLACE AND ROUTE            run_tool -name {PLACEROUTE}             │
+│     (gates → physical layout)  (assigns actual fabric cells + wires)   │
+├─────────────────────────────────────────────────────────────────────────┤
+│  5. PROGRAMMING DATA           run_tool -name {GENERATEPROGRAMMINGDATA}│
+│     (bitstream + boot data)    + EXPORT_FPE → .job file                │
+└─────────────────────────────────────────────────────────────────────────┘</div>
+
+<p>The reference design Tcl does all five in one script. On the Xeon, one full build of this design takes <b>~25–40 minutes</b> (synthesis ~5, place-and-route ~14, job export ~17), so a build is something you start and come back to.</p>
+
+<h2>Stage 1 — Project creation</h2>
+<p>From <code>MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl:125-152</code>:</p>
+
+<pre><code>new_project \
+    -location $project_dir \
+    -name $project_name \
+    -block_mode 0 \
+    -instantiate_in_smartdesign 1 \
+    -ondemand_build_dh 1 \
+    -hdl {VERILOG} \
+    -family {PolarFireSoC} \
+    -die {MPFS095T} \
+    -package {FCSG325} \
+    -speed {-1} \
+    ...</code></pre>
+
+<p><b>What this does:</b> creates a Libero project directory with the part number, package, speed grade, and I/O standards baked in. <code>-hdl {VERILOG}</code> says the project uses Verilog; <code>-instantiate_in_smartdesign 1</code> says the top level is a block diagram, not a hand-written HDL module.</p>
+
+<div class="fact"><b>You are not creating a new board support package</b> — you are modifying the existing reference design for the same part: MPFS095T-1FCSG325E, PolarFireSoC family, Verilog.</div>
+
+<h2 id="fresh-project">The trap that cost two days: the flow re-uses the saved project</h2>
+<p><code>MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl</code> lines 117–119 roughly say: <i>if the project directory already exists, <code>open_project</code> it.</i> Everything after that — sourcing the component Tcls, instantiating, configuring — then operates on <b>the project as it was last saved</b>. Only a few steps re-read the HDL from disk.</p>
+
+<div class="hyp"><b>Consequence:</b> you edit <code>counter_axi_slave.v</code>, edit <code>FIC_0_PERIPHERALS.tcl</code>, run the build script, watch it succeed — and the chip still gets the <b>old</b> design. The log looks normal. There is no warning. We spent two days "debugging the counter" when every build had been re-flashing a design that predated every fix.</div>
+
+<p><b>The fix (and the habit):</b></p>
+<ol>
+<li><b>Archive</b> the old project first, never delete: <code>mv MPFS_DISCOVERY MPFS_DISCOVERY_counterbak_1816</code>. Libero projects are big but disk is cheap, and you may want the old timing report.</li>
+<li>Re-run the build. The log must say <b>"Creating a new project"</b>, not "Opening project". Grep for it.</li>
+<li><b>Verify your module actually made it in.</b> Grep the synthesis log for your module name — for us, <code>grep -c debug_slave build_..._synth.log</code> returned 9 only once the design was really being built.</li>
+<li>As a sanity check, note the <code>.job</code> file's size/timestamp changing.</li>
+</ol>
+
+<div class="fact"><b>The general lesson, worth more than the specific one:</b> <b>verify the artifact, not the source.</b> "I changed the file and the build said OK" proves nothing. Verification means looking at the <i>output</i> of the tool chain — the netlist, the log line, the timestamped job, and ultimately the silicon. Software people learn this with stale object files; FPGA flows hide it much better.</div>
+
+<h2>Stage 2 — HDL import and component instantiation</h2>
+<p>How does your Verilog get pulled in? <b>Three</b> separate registrations, and each has its own failure mode.</p>
+
+<h3>Step 2a: Register the HDL file — <code>script_support/hdl_source.tcl</code></h3>
+<pre><code># Importing and Linking all the HDL source files used in the design
+import_files -library work -hdl_source hdl/apb_arbiter.v
+import_files -library work -hdl_source hdl/APB_PASS_THROUGH.v
+import_files -library work -hdl_source hdl/counter_axi_slave.v</code></pre>
+
+<p><b>What this does:</b> tells Libero "this .v file is part of my design" and copies it into the project. Nothing is compiled yet.</p>
+
+<div class="hyp"><b>Mandatory, and the error is a liar.</b> If you add a new .v and forget this line, <code>create_hdl_core</code> fails with <i>"You must specify either the 'file' parameter or the 'vendor', 'library', 'name' and 'version' parameters or the 'empty' parameter"</i> — which sounds like a syntax problem in your Tcl but actually means <b>"I can't find your file"</b>. If you see that message, check the import list first.</div>
+
+<h3>Step 2b: Wrap the module as a component — <code>create_hdl_core</code> + <code>hdl_core_add_bif</code></h3>
+<p>See <a href="ch13-component-wrap.html">Chapter 13</a> for the full recipe. In short: one Tcl file per component in <code>script_support/components/</code> that declares the module and its ports, <i>and a matching <code>source</code> line</i> in <code>MPFS_DISCOVERY_KIT_recursive.tcl</code> — otherwise the component Tcl simply never runs. Three files must agree:</p>
+<div class="diagram">script_support/hdl/counter_axi_slave.v        the RTL
+script_support/hdl_source.tcl                 import_files  (so the file is IN the project)
+script_support/components/COUNTER_AXI_SLAVE.tcl   create_hdl_core + hdl_core_add_bif
+script_support/MPFS_DISCOVERY_KIT_recursive.tcl   source components/COUNTER_AXI_SLAVE.tcl</div>
+
+<h3>Step 2c: Instantiate, wire, and give it an address</h3>
+<p>In <code>script_support/components/FIC_0_PERIPHERALS.tcl</code>, after the other instantiations:</p>
+<pre><code>sd_instantiate_component -sd_name ${sd_name} \
+    -component_name {COUNTER_AXI_SLAVE} -instance_name {COUNTER_AXI_SLAVE}
+# clock/reset onto the shared nets
+sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "COUNTER_AXI_SLAVE:ACLK" ...}
+# AXI slave port 2 of the interconnect
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE"}</code></pre>
+<p>And in <code>FIC0_INITIATOR.tcl</code>: bump <code>NUM_SLAVES</code> (2 → 3 for the counter; we went to 4 with the diagnostic) and make sure <code>SLAVE2_START_ADDR</code>/<code>END_ADDR</code> are <code>0x60020000</code>/<code>0x60020470</code> with <code>DATA_WIDTH:32</code>.</p>
+<div class="fact"><b>Configured number vs. used ports:</b> if you connect a port that is beyond <code>NUM_SLAVES</code>, the interconnect simply does not instantiate it and your connection goes nowhere. Bump the count.</div>
+
+<h2>Stage 3 — Synthesis</h2>
+<pre><code>run_tool -name {SYNTHESIZE}</code></pre>
+<p>Turns your registered Verilog into a <b>gate-level netlist</b>: lookup tables (LUTs), flip-flops, DSP and RAM blocks — logic shapes, not yet placed on the die. This is the FPGA equivalent of <code>gcc -c</code>: syntax errors, inferred latches, and width mismatches surface here.</p>
+<p><b>Two benign warnings you will see and should ignore:</b> the <code>SLAVE2_AWID[0-8]</code>-vs-<code>AWID[0-7]</code> width mismatch (interconnect bookkeeping; see Ch 3), and an INFO that <code>0x6002_0000 cannot be accessed by Initiator address space 0x20_0000_0000</code> (a quirk of how the checker reads the parameter file). Neither affects the design.</p>
+
+<h2>Stage 4 — Place and route</h2>
+<pre><code>configure_tool -name {PLACEROUTE} -params {EFFORT_LEVEL:true} ...
+run_tool -name {PLACEROUTE}</code></pre>
+<p>Assigns every cell a physical location on the die and routes the wires. This is where timing closes or fails. For reference, our counter plus diagnostic design closed at <b>worst slack ≈ 3.86&nbsp;ns</b> against the 125&nbsp;MHz clock (8&nbsp;ns period) — comfortable; most of the path budget is interconnect and the reference design's own logic.</p>
+
+<h2>Stage 5 — Programming data and the .job file</h2>
+<pre><code>run_tool -name {GENERATEPROGRAMMINGDATA}
+# then export a FlashPro Express job:
+export_fpe_job $project_name $jobPath $components $gUseSPI
+# with $components = "FABRIC SNVM"</code></pre>
+<ul>
+<li><b>FABRIC</b> — the bitstream: the configuration of every LUT/flip-flop/routing switch.</li>
+<li><b>SNVM</b> — the on-chip serial NVM region where the SoC's system controller keeps the fabric image, so the fabric can be auto-configured at every power-on.</li>
+</ul>
+<div class="fact"><b>Observed on this board (Dec 13):</b> flashing a <code>FABRIC SNVM</code> job with FlashPro Express <b>does survive power cycles</b> — after programming and reboot, our design answered at <code>0x60030000</code> with its signature and the counter ran. Programming resets the SoC (expect the board to reboot and SSH to drop), but the design is in sNVM and comes back at boot. (An earlier theory in this book — "JTAG loads never persist" — was wrong; it was the stale-project trap masquerading as persistence failure.)</div>
+<p>The mechanical flashing step runs on the thinkpad, which has the FlashPro5 attached: you drive <code>FPExpress</code> with the generated <code>.job</code> (see <a href="ch02-environment.html">Ch 2</a> for the machine roles).</p>
+
+<h2 id="address-model">The address model (corrected)</h2>
+<p>This chapter previously taught that the CPU reaches fabric peripherals through a <b>translated window</b> (<code>0x20000000 → 0x60000000</code>) and that the counter should be read at <code>0x20020000</code>. <b>That was wrong.</b> The correct model is simpler:</p>
+<div class="fact"><b>The fabric crossbar's slave addresses are the MSS physical addresses — identity-mapped.</b> When the CPU reads <code>0x60020000</code>, that <i>is</i> the address the FIC0 window exposes and the address the interconnect decodes. The device tree confirms it: the <code>fabric-bus@40000000</code> node's <code>ranges</code> entry for FIC0 is <code>child 0x60000000 → parent 0x60000000, size 0x20000000</code> — same number on both sides. <code>0x20000000</code> is not a fabric window on this SoC.</div>
+<p>Why the confusion was so corrosive: reads from <code>0x2xxxxxxx</code> <b>returned data</b>. Plausible, stable-looking data — from aliased/stale memory, not the fabric. That produced a whole false model ("counter frozen, clock dead, writes ignored") which then had to be un-learned. The tell that it was garbage: the same read of LSRAM returned different values at "the same" address depending on how it was reached.</p>
+
+<table>
+<tr><th>Address space</th><th>What lives there</th></tr>
+<tr><td><code>0x6000_0000–0x6000_0fff</code></td><td>MSS_LSRAM (64-bit; DT <code>uio@60000000</code>)</td></tr>
+<tr><td><code>0x6001_0000–0x6001_ffff</code></td><td>DMA control registers (32-bit; DT <code>dma-controller@60010000</code>)</td></tr>
+<tr><td><code>0x6002_0000–0x6002_0470</code></td><td><b>our counter</b> (32-bit) — no DT node yet</td></tr>
+<tr><td><code>0x6003_0000–0x6003_0fff</code></td><td><b>our diagnostic signature block</b> (32-bit)</td></tr>
+<tr><td><code>0x2xxx_xxxx</code></td><td><b>Not fabric.</b> Aliased memory that answers with plausible junk. Do not use.</td></tr>
+</table>
+
+<h2 id="debug-method">Debug methodology: how this was actually settled</h2>
+<p>Worth recording in full, because the method generalises. The question at the start of the last session was: <i>is our design on the chip at all, or is the counter broken?</i></p>
+<ol>
+<li><b>Notice that two hypotheses predict the same observation.</b> A design that isn't loaded (no slave on the port) and a slave that never asserts RVALID both wedge the bus identically. When hypotheses are observationally equivalent, <b>no amount of re-running the same test will separate them</b> — you need a new observable.</li>
+<li><b>Design the cheapest new observable.</b> A ~130-line slave at a <i>new</i> address that unconditionally answers any read with a magic value (<code>0xCAFEBABE</code>). If that responds, the design is loaded and the counter logic is the problem. If it wedges, the design isn't there. Side benefit: reading it is safe — it cannot hang the bus by design.</li>
+<li><b>Use a known-good neighbour to bound the fault.</b> Before that, reading the DMA controller's 32-bit register (<code>0x60010000</code> → <code>0x00020064</code>, twice, no wedge) had already proved "32-bit fabric access works," which moved suspicion off the interconnect and onto the counter's own RTL.</li>
+<li><b>Beware answers that are too easy.</b> The first attempt at <code>0x60030000</code> "responded" with <code>0x15062901</code> — but writes didn't stick, values were inconsistent between reads, and an address <i>past the slave's end</i> also answered. Conclusion: aliasing, not our slave. A real slave returns the same magic at every in-range address and nothing sensible out of range.</li>
+<li><b>Check the artifact.</b> When the signature still didn't appear, grepping the synthesis log for <code>debug_slave</code> returned <b>zero</b> hits: the component had never been built (the stale-project trap, plus the missing <code>import_files</code> line). Fixing both, and forcing a clean regeneration, made the very next flash answer <code>0xCAFEBABE</code> at <code>0x60030000</code>, <code>0x60030004</code> and <code>0x60030FF0</code>.</li>
+<li><b>Then the original question answered itself.</b> With the design proven loaded, <code>0x60020000</code> read <code>0x3F, 0x40, 0x41…</code> — incrementing once per second. The counter had been fine since the burst fix; it had simply never been in the chip.</li>
+</ol>
+
+<h2>What we believed vs. what was true</h2>
+<table>
+<tr><th>Belief (held for days)</th><th>What was actually true</th></tr>
+<tr><td>"The board boots from eMMC."</td><td>It boots from a <b>microSD card</b> (SDHC, 28.2&nbsp;GB). p2 is an 8&nbsp;MB HSS payload (U-Boot), not a place to put a bitstream.</td></tr>
+<tr><td>"CPU reaches fabric at <code>0x20000000</code>; <code>0x60020000</code> wedges."</td><td><b>Identity-mapped:</b> <code>0x60020000</code> is correct; <code>0x2xxxxxxx</code> is aliased junk.</td></tr>
+<tr><td>"The fabric clock is dead after JTAG programming."</td><td>The clock was fine. LSRAM reads without a clock had fooled us twice (asynchronous reads work on stale contents; CPU reads had been at the wrong address).</td></tr>
+<tr><td>"JTAG flashes don't persist; boot reloads stock fabric."</td><td>The design in sNVM <b>persists across reboots</b>. The "reload" was our own stale-project build being re-flashed.</td></tr>
+<tr><td>"The counter RTL must be broken — it wedges the bus."</td><td>RTL was fine (burst fix). It had simply never been in the build.</td></tr>
+<tr><td>"The debug block is in the design."</td><td>It wasn't — no <code>import_files</code> line, and the flow re-used the old project.</td></tr>
+</table>
+
+<div class="fact"><b>Meta-lesson for the reader:</b> every wrong belief above was supported by <i>some</i> observation. What killed them was changing the <b>instrument</b> — reading a different address, adding a signature slave, grepping the netlist — not re-reading the same evidence harder. When a debugging loop stops producing new information, the next question is always "what new measurement would discriminate these hypotheses?"</div>
+
+<h2>Next steps</h2>
+<ul>
+<li><b>Stage 2</b> (next build): the writable base register behaviour — a write adds to the current base. The RTL register already exists at <code>0x04</code>; the milestone is exercising it from software.</li>
+<li><b>Yours:</b> the device-tree node at <code>0x60020000</code> and the platform driver (<a href="ch07-linux-side.html">Ch 7</a>).</li>
+<li>Stage 3 after that: DIP-switch gating with <code>SLVERR</code> (Ch 9 has the caveats).</li>
+</ul>
+
+<div class="nav">
+<a href="ch10-software-to-verilog.html">← Chapter 10</a>
+<a class="home" href="index.html">⌂ Home</a>
+<a href="ch12-ip-reality-platform-bus.html">Chapter 12: IP Reality & Platform Bus →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

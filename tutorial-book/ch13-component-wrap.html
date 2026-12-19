@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 13 — Component Wrap: From Verilog to SmartDesign — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 13 — Component Wrap: From Verilog to SmartDesign</h1>
+<p class="sub">How a raw Verilog module becomes an instantiable component with a declared bus interface, and why Libero requires this step.</p>
+
+<h2>The problem: Libero doesn't instantiate raw Verilog</h2>
+<p>Our <code>counter_axi_slave.v</code> is a Verilog module — a collection of pins and logic. But Libero's SmartDesign doesn't instantiate modules directly. It instantiates <b>components</b>: a Verilog module <i>plus</i> a declared interface that tells Libero:</p>
+<ul>
+<li>What pins exist and their directions</li>
+<li>What protocol they speak (AXI4, APB, etc.)</li>
+<li>How to connect them to other components</li>
+</ul>
+
+<p>Without this declaration, Libero sees a file but doesn't know how to place it, connect it, or synthesize it into the bitstream. The component wrap is the step where the Verilog stops being a file and becomes something the design can use.</p>
+
+<div class="fact"><b>Analogy:</b> in software, you'd write a header file declaring the class interface before you can instantiate an object. In Libero, the component declaration is that header — it defines the contract (pins, protocol) before anything can wire to it.</div>
+
+<h2>The pattern: <code>create_hdl_core</code> + <code>hdl_core_add_bif</code></h2>
+<p>Libero provides two Tcl commands for wrapping custom RTL:</p>
+
+<ol>
+<li><b><code>create_hdl_core</code></b> — declares the Verilog module as a component</li>
+<li><b><code>hdl_core_add_bif</code></b> — attaches a bus interface (BIF) definition, mapping the module's pins to the protocol's signals</li>
+</ol>
+
+<p>The reference design uses this pattern for <code>APB_PASS_THROUGH</code> (<a href="repo/script_support/components/APB_PASS_THROUGH.tcl"><code>APB_PASS_THROUGH.tcl</code></a>):</p>
+
+<pre><code>create_hdl_core -file {hdl/APB_PASS_THROUGH.v} -module {APB_PASS_THROUGH} -library {work} -package {}
+
+hdl_core_add_bif -hdl_core_name {APB_PASS_THROUGH} \
+    -bif_definition {APB:AMBA:AMBA2:master} \
+    -bif_name {APB_INITIATOR} \
+    -signal_map {\
+"PADDR:initiator_paddr" \
+"PENABLE:initiator_penable" \
+... }
+
+hdl_core_add_bif -hdl_core_name {APB_PASS_THROUGH} \
+    -bif_definition {APB:AMBA:AMBA2:slave} \
+    -bif_name {APB_TARGET} \
+    -signal_map {\
+"PADDR:target_paddr" \
+... }</code></pre>
+
+<h3>Anatomy of the commands</h3>
+<table>
+<tr><th>Part</th><th>Meaning</th></tr>
+<tr><td><code>-file {hdl/APB_PASS_THROUGH.v}</code></td><td>Path to the Verilog source (relative to the project)</td></tr>
+<tr><td><code>-module {APB_PASS_THROUGH}</code></td><td>The Verilog module name (must match the <code>module</code> declaration in the file)</td></tr>
+<tr><td><code>-library {work}</code></td><td>Which library to import into (always <code>work</code> for user RTL)</td></tr>
+<tr><td><code>-bif_definition {APB:AMBA:AMBA2:master}</code></td><td>The bus interface definition: <code>vendor:library:name:role</code>. This tells Libero "this component speaks APB as a master."</td></tr>
+<tr><td><code>-bif_name {APB_INITIATOR}</code></td><td>A name for this interface instance (useful if a component has multiple BIFs)</td></tr>
+<tr><td><code>-signal_map {"PADDR:initiator_paddr" ...}</code></td><td>Maps the BIF's logical signals (left of colon) to the Verilog module's pins (right of colon)</td></tr>
+</table>
+
+<h2>Our counter: full AXI4 slave declaration</h2>
+<p><b>Decision (Dec 10, 2026):</b> the counter was first written as an AXI4-Lite slave, then <b>rewritten as a full AXI4 slave</b>. The reasoning: the FIC0 interconnect exposes its slave ports as <i>full AXI4</i> BIFs, and Libero's catalog has <b>no AXI4-Lite BIF definition</b> (verified: <code>busdefinitions/AMBA/AMBA4/</code> contains only APB4, AXI4, AXI4Stream).</p>
+
+<p>An AXI4-Lite slave mapped onto the full-AXI4 BIF leaves ~27 interconnect signals dangling (ID, LEN, SIZE, BURST, LOCK, CACHE, QoS, REGION, USER, WLAST, RLAST) — an untested configuration. A <b>full AXI4 slave costs only ~30–40 extra lines of Verilog</b> over Lite for a register file, because:</p>
+<ul>
+<li><b>ID echo</b> (ARID→RID, AWID→BID): wire-through registers, latched at handshake time</li>
+<li><b>Burst handling</b>: honour <code>LEN</code> — emit <code>LEN+1</code> beats on reads and consume <code>LEN+1</code> on writes, <code>RLAST</code> on the final beat. <b>The first rewrite got this wrong:</b> it accepted only <code>LEN==0</code> on the theory that "Linux MMIO never issues bursts to a control register." It does: the 64→32-bit split turns an ordinary read into <code>ARLEN=1</code>. The slave then never answered beat 1 and <b>the CPU hung</b>. See <a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>.</li>
+<li><b>WLAST / RLAST</b>: track the single write beat; assert RLAST on the single read beat</li>
+<li><b>IGNORABLE signals</b> (LOCK/CACHE/PROT/QoS/REGION/USER): accepted, passed through or ignored — no logic</li>
+</ul>
+
+<p>The payoff: the BIF maps all 44 signals <b>1:1</b> against the interconnect, and the connection is the same proven pattern as DMA_CONTROLLER and MSS_LSRAM — no subset risk, no custom BIF definition.</p>
+
+<p>Here's the declaration (<a href="counter_component.tcl"><code>counter_component.tcl</code></a>):</p>
+
+<pre><code>create_hdl_core -file {hdl/counter_axi_slave.v} -module {counter_axi_slave} -library {work} -package {}
+
+hdl_core_add_bif -hdl_core_name {counter_axi_slave} \
+    -bif_definition {AMBA:AMBA4:AXI4:r0p0_0} \
+    -bif_name {AXI4SLAVE} \
+    -signal_map {\
+"AWID:AWID" "AWADDR:AWADDR" "AWLEN:AWLEN" "AWSIZE:AWSIZE" \
+"AWBURST:AWBURST" "AWLOCK:AWLOCK" "AWCACHE:AWCACHE" "AWPROT:AWPROT" \
+"AWQOS:AWQOS" "AWREGION:AWREGION" "AWVALID:AWVALID" "AWREADY:AWREADY" \
+"AWUSER:AWUSER" "WDATA:WDATA" "WSTRB:WSTRB" "WLAST:WLAST" \
+"WVALID:WVALID" "WREADY:WREADY" "WUSER:WUSER" "BID:BID" \
+"BRESP:BRESP" "BVALID:BVALID" "BREADY:BREADY" "BUSER:BUSER" \
+"ARID:ARID" "ARADDR:ARADDR" "ARLEN:ARLEN" "ARSIZE:ARSIZE" \
+"ARBURST:ARBURST" "ARLOCK:ARLOCK" "ARCACHE:ARCACHE" "ARPROT:ARPROT" \
+"ARQOS:ARQOS" "ARREGION:ARREGION" "ARVALID:ARVALID" "ARREADY:ARREADY" \
+"ARUSER:ARUSER" "RID:RID" "RDATA:RDATA" "RRESP:RRESP" \
+"RLAST:RLAST" "RVALID:RVALID" "RREADY:RREADY" "RUSER:RUSER" }</code></pre>
+
+<p><b>Note:</b> all 44 signal names match 1:1 (verified against <code>AXI4.xml</code> in the Libero installation). The mapping is trivial because the Verilog pins carry the same names as the BIF's logical signals.</p>
+
+<div class="fact"><b>Bug caught by the strobe test:</b> the first full-AXI4 rewrite left a duplicate <code>base</code> register driver (the old un-strobed Lite block plus the new byte-strobed block). Two always-blocks driving one reg is illegal/multi-driven. The byte-strobe test (WSTRB=0011) caught it immediately — a good argument for testing protocol details, not just happy-path reads/writes.</div>
+
+<h2>What this produces</h2>
+<p>After running this Tcl, the project has a component named <code>counter_axi_slave</code> with:</p>
+<ul>
+<li>An AXI4 slave interface named <code>AXI4SLAVE</code></li>
+<li>All the AXI4 signals (44 of them) mapped 1:1 to the Verilog pins</li>
+<li>Clock and reset pins (<code>ACLK</code>, <code>ARESETn</code>) that Libero infers from the module's port list</li>
+</ul>
+
+<p>Now <code>FIC_0_PERIPHERALS</code> can instantiate it with <code>sd_instantiate_hdl_core</code> and connect its AXI slave port to <code>FIC0_INITIATOR:AXI4mslave2</code> (the spare slave port at <code>0x60020000</code>).</p>
+
+<h2>Why not write a custom BIF definition?</h2>
+<p>We <i>could</i> create a custom AXI4-Lite BIF definition XML file and install it in Libero's busdefinitions directory. But:</p>
+<ul>
+<li>The full AXI4 definition already exists and is well-tested</li>
+<li>The interconnect does <b>not</b> adapt protocols: its slave ports are full AXI4, so the slave must be full AXI4</li>
+<li>Custom BIF definitions are fragile across Libero versions</li>
+</ul>
+
+<p>Mapping the full AXI4 definition 1:1 is the pragmatic choice: all 44 signals are declared and connected exactly as the interconnect expects. A subset mapping would leave signals dangling and hide protocol mistakes rather than expose them.</p>
+
+<h2>Next step</h2>
+<p>With the component declared, the next step is to instantiate it in <code>FIC_0_PERIPHERALS</code> and wire its AXI slave port to the FIC0 crossbar's spare slave port (slave2 at <code>0x60020000</code>). That's the SmartDesign integration step.</p>
+
+<h2>Integration: the NUM_SLAVES gotcha</h2>
+<p>The first integration attempt failed with <code>SDCTRL05: Pin '' does not exist</code> when connecting <code>FIC0_INITIATOR:AXI4mslave2</code> to <code>COUNTER_AXI_SLAVE:AXI4SLAVE</code>. The empty pin name was the clue — one side resolved to nothing.</p>
+
+<div class="fact"><b>Root cause:</b> the interconnect was configured <code>"NUM_SLAVES:2"</code>. Slave2's address range (<code>0x60020000–0x60020470</code>) and routing (<code>MASTER0_READ/WRITE_SLAVE2:true</code>) were configured, but the core only <b>physically exposes</b> as many slave ports as <code>NUM_SLAVES</code> says. With <code>NUM_SLAVES:2</code>, only <code>AXI4mslave0</code> and <code>AXI4mslave1</code> exist as connectable pins — verified by grepping the generated <code>FIC0_INITIATOR.v</code> port list. Fix: <code>"NUM_SLAVES:3"</code> (commit <code>8874a7c</code>).</div>
+
+<p><b>Lesson:</b> in Libero's parameterized cores, a configured-but-unused slot is not the same as an exposed port. The address decode table can list 32 slaves; the physical port count is a separate parameter. If <code>sd_connect_pins</code> says a pin doesn't exist, check the core's port count parameter first.</p>
+
+<h2>The full headless build pipeline</h2>
+<p>With the integration fixed, the complete headless build now runs on the Xeon:</p>
+
+<div class="snippet"><span class="cm"># Launch (on Xeon, via ssh)</span>
+cd ~/fpga/src/polarfire-soc-discovery-kit-reference-design
+rm -rf MPFS_DISCOVERY build_counter.log build_counter_stdout.log
+export LM_LICENSE_FILE=1702@tkemp-ThinkPad-T450s
+nohup xvfb-run -a ~/microchip/Libero_SoC_2026.1/Libero_SoC/Designer/bin64/libero \
+  script:MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl SCRIPT_ARGS:SYNTHESIZE logfile:build_counter.log \
+  > build_counter_stdout.log 2>&1 &</div>
+
+<p><b>Three syntax rules that cost iterations:</b></p>
+<ol>
+<li><b><code>SCRIPT_ARGS:SYNTHESIZE</code></b> — the argument must be prefixed. A bare <code>SYNTHESIZE</code> after the script is swallowed by Libero; Tcl sees <code>$::argc == 0</code>, logs "no command line argument passed", and exits without synthesizing.</li>
+<li><b><code>-bif_definition {AXI4:AMBA:AMBA4:slave}</code></b> — the format is <code>name:vendor:library:role</code>, <i>not</i> the VLNV (<code>vendor:library:name:version</code>) used by <code>sd_create_bif_port -port_bif_vlnv</code>. Easy to conflate.</li>
+<li><b><code>sd_instantiate_hdl_core</code></b> — HDL cores (created with <code>create_hdl_core</code>) instantiate with this, not <code>sd_instantiate_component</code> (which is for catalog cores). Their <code>source</code> must also precede <code>build_design_hierarchy</code>.</li>
+</ol>
+
+<h2>Synthesis result</h2>
+<div class="fact"><b>Synthesis completed, 0 errors.</b> The counter appears in the hierarchical resource report as <code>FIC_0_PERIPHERALS_0/COUNTER_AXI_SLAVE</code>: <b>129 LUTs + 144 DFFs</b> (at the pre-diagnostic build; the debug slave adds a similar handful). Full design then: 14,406 LUTs, 87 Block RAMs (7% of available) — both of our blocks are round-off error. Synplify Pro checked out its license from the thinkpad's FlexLM server (port 1702) and mapped in ~1.5 minutes.</div>
+
+<p>The constraint dialogs ("derived constraint files already exist", "auto-associate SDC") auto-accept their defaults under <code>xvfb-run</code> — no stdin feeding needed. The "Alma Linux not supported" warning is cosmetic (Fedora 42 ≈ Alma/RHEL family).</p>
+
+<h2 id="registration">The third registration step: import the HDL</h2>
+<p>Even with the component Tcl written and sourced, <code>create_hdl_core</code> only works if the file is also registered in <b><code>script_support/hdl_source.tcl</code></b> (<code>import_files -library work -hdl_source hdl/counter_axi_slave.v</code>). Miss it and the command fails with <i>"You must specify either the 'file' parameter…"</i> — which reads like a Tcl syntax error but means "file not found in the project." All three registrations must agree: the .v on disk, the <code>import_files</code> line, and the component Tcl + its <code>source</code> line.</p>
+
+<h2>Next step</h2>
+<p>Synthesis validated the design; place-and-route and the programming job followed (<a href="ch11-smartdesign-to-bitstream.html">Ch 11</a>), and the counter now runs on the board. What remains is the device-tree node and the platform driver &mdash; yours.</p>
+
+<div class="nav">
+<a href="ch12-ip-reality-platform-bus.html">← Chapter 12</a>
+<a href="index.html">Index →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

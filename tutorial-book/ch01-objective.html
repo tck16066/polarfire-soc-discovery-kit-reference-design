@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 1 — Goal &amp; Requirements — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 1 — Goal &amp; Requirements</h1>
+<p class="sub">What we are building, why, and the rules of the tutorial.</p>
+
+<h2>The end goal</h2>
+<p>A custom FPGA peripheral that speaks AXI, plus a Linux platform driver to talk to it. Built in three stages, each one a working milestone:</p>
+
+<div class="fact"><b>Architectural context:</b> the PolarFire SoC is a <i>hard</i> RISC-V processor subsystem (MSS) plus a <i>programmable</i> FPGA fabric on one die. The MSS boots Linux on its own — even with zero fabric image loaded. Our work adds custom peripherals (counter, base register, DIP switch) <i>into the fabric</i>, which the CPU reaches over the FIC0 AXI bus. The fabric is optional; the SoC is not. See <a href="ch04-fic0-topology.html#hard-soc-vs-fabric">Chapter 4, "Hard SoC vs. programmable fabric"</a> for the full distinction.</div>
+
+<table>
+<tr><th>Stage</th><th>What it does</th><th>What it teaches</th></tr>
+<tr><td><b>1. Counter</b></td><td>A read-only register containing a counter the FPGA increments every second.</td><td>Writing AXI-slave RTL, integrating it into the SmartDesign, getting Linux to <code>readl()</code> it.</td></tr>
+<tr><td><b>2. Base register</b></td><td>A second, writable register: the base number the counter adds to. (Design decision recorded: a write <i>adds</i> the supplied value to the current base.)</td><td>AXI write channels (AW/W/B), <code>writel()</code>, read-modify semantics in hardware.</td></tr>
+<tr><td><b>3. DIP switch</b></td><td>A physical DIP switch determines whether the base register is writable. When disabled, writes are <b>rejected in hardware</b>, and the driver returns an error.</td><td>AXI error responses (<code>BRESP</code>), hardware-enforced permissions, propagating hardware failure to a Linux errno.</td></tr>
+</table>
+
+<h2>Register specification (as of Dec 5)</h2>
+<table>
+<tr><th>Register</th><th>Access</th><th>Behavior</th></tr>
+<tr><td>COUNTER</td><td>Read-only</td><td>Monotonically increments once per second</td></tr>
+<tr><td>BASE</td><td>Read/write</td><td>A write adds the supplied value to the current base</td></tr>
+<tr><td>STATUS</td><td>Read-only</td><td>Reports whether writes are currently permitted (DIP switch state)</td></tr>
+</table>
+<p>Exact register offsets and widths were <b>deliberately left open</b> until the address map and integration mechanism were understood (see <a href="ch05-address-map.html">Chapter 5</a>).</p>
+
+<div class="fact"><b>Resolved (Dec 13) — what stage 1 actually implements:</b> full <b>AXI4</b> (not AXI4-Lite), because the reference interconnect is full AXI4 and a 32-bit slave hanging off a 64-bit interconnect must still handle multi-beat <i>bursts</i> (see <a href="ch09-axi-slave-protocol.html">Chapter 9</a>). Registers, as built: <code>0x00</code> COUNTER (read-only, +1 per second); <code>0x04</code> BASE (read/write, a write <i>adds</i> to the current value); <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock — a liveness check, not part of the original spec). STATUS / DIP-switch gating is stage 3 and not yet built.</div>
+
+<h2>Why hardware-enforced, not software-enforced?</h2>
+<p>The DIP-switch restriction must be enforced by the FPGA fabric, not by a check in the driver. A rejected write must produce an AXI error response that the interconnect propagates back to the CPU, and the driver must translate that into an appropriate Linux error for its caller. This is the point of stage 3: the permission boundary lives in hardware, and software merely observes and reports it.</p>
+
+<h2>Learning objectives</h2>
+<ul>
+<li>Libero SmartDesign and component composition</li>
+<li>AXI4 memory-mapped interfaces; address decoding and interconnects</li>
+<li>RTL design of registers and counters</li>
+<li>AXI read and write channel behavior, including error responses</li>
+<li>Clock-domain and physical-input considerations (DIP switch → fabric)</li>
+<li>Linux device-tree integration</li>
+<li>Linux platform drivers; MMIO via <code>ioremap</code>/<code>readl</code>/<code>writel</code></li>
+<li>Propagating hardware errors through a Linux driver</li>
+</ul>
+
+<h2>Teaching protocol (non-negotiable)</h2>
+<ol>
+<li>One unresolved architectural question at a time.</li>
+<li>Explain what a proposed command is meant to discover, and why it matters, <i>before</i> asking for it to be run.</li>
+<li>One small command at a time (1–20 lines of output; hard limit ~60).</li>
+<li>Wait for output; never batch, never run ahead.</li>
+<li>Interpret, update the mental model, identify the next question.</li>
+<li>Distinguish observed facts from hypotheses explicitly.</li>
+<li>Don't repeat completed investigation; don't make it a scavenger hunt; keep focus on FIC0 (not FIC3).</li>
+</ol>
+<p><b>Audience rule:</b> a competent software engineer is reading this — experienced with Linux, kernels, and embedded work, new to FPGA-specific concepts. Explain hardware distinctions in software terms; do not over-explain software basics. Every hardware term used must be defined (in the sentence, or in the <a href="glossary.html">glossary</a>).</p>
+
+<div class="nav">
+<a href="index.html">← Index</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch02-environment.html">Chapter 2: Hardware &amp; Software →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+</body>
+</html>

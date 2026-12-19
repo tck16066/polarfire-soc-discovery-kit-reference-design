@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 12 — IP Reality & Platform Bus — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 12 — IP Reality & Platform Bus</h1>
+<p class="sub">What Microchip's IP catalog actually contains (and doesn't), and how Linux enumerates a device before any driver exists. The two facts that shape the entire build plan.</p>
+
+<h2>The IP catalog reality check</h2>
+<p>When you ask "is there AXI-Lite IP I can pull in?", the answer is <b>no — not for custom peripherals</b>. Here's what the catalog actually contains:</p>
+
+<table>
+<tr><th>Core</th><th>What it does</th><th>AXI-Lite role</th><th>Can you use it for a custom counter?</th></tr>
+<tr><td><b>CoreAXI4INTERCONNECT</b></td><td>Crossbar/router (32 targets, 16 initiators)</td><td>Supports AXI-Lite <i>targets</i>, but it's a router</td><td>No — this is the plumbing, not the peripheral</td></tr>
+<tr><td><b>CoreAXI4ProtoConv</b></td><td>Protocol converter (AXI4 ↔ AXI4-Stream)</td><td>AXI-Lite for <i>its own</i> config registers</td><td>No — fixed-function converter, not a register file</td></tr>
+<tr><td><b>CoreAXI4DMAController</b></td><td>DMA controller (memory-to-stream)</td><td>AXI-Lite for <i>its own</i> control registers</td><td>No — DMA controller, not a counter</td></tr>
+<tr><td><b>CoreSRIO</b></td><td>Serial RapidIO endpoint</td><td>AXI-Lite for <i>its own</i> register access</td><td>No — SRIO endpoint, not a counter</td></tr>
+</table>
+
+<div class="fact"><b>The pattern:</b> Every Microchip core that <i>uses</i> AXI-Lite has it for <b>its own internal configuration registers</b>. None of them are "here's a blank AXI-Lite slave, put your registers in it." They're all <b>fixed-function</b> cores (DMA, protocol converter, SRIO) that happen to have AXI-Lite control interfaces.</div>
+
+<h2>Why custom peripherals = custom Verilog</h2>
+<p>This isn't a limitation of Microchip's catalog — it's how FPGA IP works everywhere (Xilinx, Intel/Altera, Lattice — same story). The catalog gives you:</p>
+<ul>
+<li><b>Hard/soft processors</b> (Mi-V RV32, ARM Cortex-M1)</li>
+<li><b>Memory controllers</b> (SRAM, DDR)</li>
+<li><b>Standard interfaces</b> (Ethernet, PCIe, USB, I2C, UART)</li>
+<li><b>Infrastructure</b> (crossbars, bridges, FIFOs, protocol converters)</li>
+</ul>
+
+<p>But <b>"I want a register that counts"</b> = you write it. The "IP" you're pulling in is the <b>AXI protocol itself</b> — the VALID/READY handshaking, the address decode, the response channels. That's not Microchip-specific; it's ARM AMBA spec, and you implement it once and reuse it forever.</p>
+
+<div class="hyp"><b>Could you hack an existing core?</b> Technically yes — you could use CoreAXI4ProtoConv's register interface and ignore the stream stuff, or use the DMA controller's control registers as scratchpad. But that's:
+<ol>
+<li><b>Fragile</b> — you're depending on internal register layouts that might change</li>
+<li><b>Confusing</b> — you're misusing a core for a purpose it wasn't designed for</li>
+<li><b>Not educational</b> — you're learning Microchip's internal register maps, not AXI</li>
+</ol>
+For a tutorial project, write the Verilog. It's ~150 lines, it's a state machine with 5 channels, and it's the standard way everyone does custom peripherals.</div>
+
+<h2>The platform bus: enumeration before driver</h2>
+<p>Here's the fact that makes the whole chain work: <b>the Linux platform bus enumerates <i>all</i> device tree nodes automatically</b>. You don't need a driver for the device to <i>exist</i> — the driver is what <i>binds</i> to the enumerated device.</p>
+
+<h3>How it works</h3>
+<div class="diagram">Device tree node                    Platform bus                    Driver
+─────────────────                   ────────────                    ──────
+counter@60020000 {              →   Creates platform device     →   Matches by
+  compatible = "mycompany,counter";    at /sys/bus/platform/        "mycompany,counter"
+  reg = <0x0 0x60020000 0x0 0x470>;    devices/60020000.counter
+};                                    (no driver bound yet)         probe() called when
+                                                                     driver loads</div>
+
+<p><b>The sequence:</b></p>
+<ol>
+<li><b>Boot:</b> Kernel parses device tree, creates platform devices for every node with a <code>compatible</code> string</li>
+<li><b>Enumeration:</b> Device appears at <code>/sys/bus/platform/devices/counter@60020000</code> — visible, but <b>unbound</b> (no driver)</li>
+<li><b>Driver load:</b> When you <code>insmod</code> your driver (or it's built-in), the platform bus calls <code>probe()</code> for any device matching the driver's <code>compatible</code> string</li>
+<li><b>Binding:</b> Device is now "bound" — driver has claimed it, <code>probe()</code> has run, <code>ioremap()</code> has mapped the registers</li>
+</ol>
+
+<div class="fact"><b>Key insight:</b> You can verify the device exists <b>before</b> writing any driver. Just check:
+<ul>
+<li><code>ls /sys/bus/platform/devices/</code> — should show <code>60020000.counter</code> (DT devices are named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — the live board already has <code>60000000.uio</code> and <code>60010000.dma-controller</code>, verified Dec 18)</li>
+<li><code>cat /proc/device-tree/fabric-bus@40000000/counter@60020000/compatible</code> — should show <code>mycompany,counter</code></li>
+<li><code>cat /sys/bus/platform/devices/60020000.counter/uevent</code> — shows <code>DRIVER=</code> (empty = no driver bound yet)</li>
+</ul>
+This is how you debug the device tree / address map <i>before</i> touching the driver.</div>
+
+<h3 id="binding">How the match actually happens (and the loop to run when it doesn't)</h3>
+<p>"The kernel matches on <code>compatible</code>" is the whole story at 30,000 feet. The mechanism, by name:</p>
+<ol>
+<li>At boot the DTB is unflattened into <code>struct device_node</code> objects (<code>unflatten_device_tree()</code>) and exposed to userspace under <code>/proc/device-tree</code> and <code>/sys/firmware/devicetree/base</code>.</li>
+<li><code>of_platform_default_populate()</code> walks the tree; every node with a valid <code>compatible</code> under a bus node becomes a <b>platform device</b>, named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — our node yields <code>60020000.counter</code> (the bus itself shows up as <code>22000000.fabric-bus</code>). Nodes with <code>status = "disabled"</code> are skipped entirely; they never become devices.</li>
+<li>When a <code>platform_driver</code> registers, <code>platform_match()</code> compares the driver's <code>of_match_table</code> against each device's <code>compatible</code> (falling back to <code>driver.name</code> vs. the device name). First match wins.</li>
+<li>On a match the driver's <code>probe()</code> runs. <code>MODULE_DEVICE_TABLE(of, ids)</code> also emits a modalias (an <code>alias of:NcounterT&lt;null&gt;Cmycompany,counter</code> line in <code>/lib/modules/.../modules.alias</code>), so udev can autoload the module when the device appears — including later, when an overlay adds it at runtime.</li>
+</ol>
+
+<p>When nothing binds, walk the chain in order — each step is one command:</p>
+<table>
+<tr><th>Symptom</th><th>Check</th><th>Means</th></tr>
+<tr><td>Device never appears</td><td><code>ls /sys/bus/platform/devices/ | grep 60020000</code></td><td>the DT node is missing, <code>disabled</code>, or not under a bus with <code>#address-cells</code> set — fix the tree (overlay or rebuild; see <a href="ch07-linux-side.html#where-dt-lives">ch07</a>)</td></tr>
+<tr><td>Device exists, no <code>driver</code> symlink</td><td><code>cat /sys/bus/platform/devices/60020000.counter/modalias</code></td><td>no registered driver matches — check <code>compatible</code> spelling in tree <i>and</i> <code>of_match_table</code>; is the module loaded (<code>lsmod</code>)?</td></tr>
+<tr><td>Driver loaded, probe fails</td><td><code>dmesg | tail</code></td><td>probe returned an error — usually an <code>ioremap</code> failure (bad <code>reg</code>) or a missing resource</td></tr>
+<tr><td>Want to retry without rebooting</td><td><code>echo 60020000.counter &gt; /sys/bus/platform/drivers/mycounter/{unbind,bind}</code></td><td>detach/reattach by hand — the bring-up loop</td></tr>
+</table>
+
+<p>The minimal driver this all points at — the smallest thing that binds to the node above:</p>
+<pre><code>#include &lt;linux/module.h&gt;
+#include &lt;linux/platform_device.h&gt;
+#include &lt;linux/io.h&gt;
+
+#define COUNTER_REG 0x00            /* offset of the 1 Hz counter in the slave */
+
+static int mycounter_probe(struct platform_device *pdev)
+{
+    void __iomem *base = devm_platform_ioremap_resource(pdev, 0);  /* reg -&gt; ioremap, error-checked */
+    if (IS_ERR(base))
+        return PTR_ERR(base);
+
+    platform_set_drvdata(pdev, base);
+    dev_info(&amp;pdev-&gt;dev, "counter at %px: %08x\n", base, readl(base + COUNTER_REG));
+    return 0;   /* devm_* unwinds the ioremap automatically on removal */
+}
+
+static const struct of_device_id mycounter_ids[] = {
+    { .compatible = "mycompany,counter" },
+    { }
+};
+MODULE_DEVICE_TABLE(of, mycounter_ids);
+
+static struct platform_driver mycounter_driver = {
+    .probe  = mycounter_probe,
+    .driver = {
+        .name           = "mycounter",
+        .of_match_table = mycounter_ids,
+    },
+};
+module_platform_driver(mycounter_driver);
+
+MODULE_LICENSE("GPL");</code></pre>
+
+<div class="hyp"><b>Not yet run:</b> this skeleton is the shape, not a verified build — no driver module exists on the board yet. It is written against the node in <a href="ch07-linux-side.html">ch07</a> and the overlay recipe there; the first live test is <code>insmod</code> + <code>dmesg</code>, then the <code>bind</code>/<code>unbind</code> loop above.</div>
+
+<h2>The FIC0 address map — where the counter goes</h2>
+<p>From Chapter 5, the FIC0 crossbar has 32 slave ports. The current state (verified Dec 5):</p>
+
+<table>
+<tr><th>Slave</th><th>Start</th><th>End</th><th>Size</th><th>Data width</th><th>Status</th></tr>
+<tr><td>0</td><td>0x60010000</td><td>0x6001ffff</td><td>64 KiB</td><td>32</td><td>Connected: DMA_CONTROLLER control</td></tr>
+<tr><td>1</td><td>0x60000000</td><td>0x60000fff</td><td>4 KiB</td><td>64</td><td>Connected: MSS_LSRAM</td></tr>
+<tr><td><b>2</b></td><td><b>0x60020000</b></td><td><b>0x60020470</b></td><td><b>~1 KiB</b></td><td><b>32</b></td><td><b>Connected (Dec 13): our counter</b></td></tr>
+<tr><td>3-11</td><td colspan="5">Various sizes, all spare</td></tr>
+<tr><td>12-31</td><td>0x90000000+</td><td>0x93ffffff</td><td>3 MiB each</td><td>64</td><td>All spare (20 slots)</td></tr>
+</table>
+
+<div class="fact"><b>Slave2 is the counter's home:</b> <code>0x60020000&ndash;0x60020470</code> (~1 KiB), 32-bit data width. The address range was already configured in <code>FIC0_INITIATOR.tcl</code> (<code>SLAVE2_START_ADDR</code>/<code>END_ADDR</code>); integration reused it and only raised <code>NUM_SLAVES</code>. Note the protocol: this is a <b>full AXI4</b> port, not Lite, and the counter must answer bursts (Ch 9).</div>
+
+<h3>Device tree node for the counter</h3>
+<p>Under <code>fabric-bus@40000000</code> (the FIC0 fabric bus, verified Dec 5):</p>
+
+<pre><code>// Add to mpfs-disco-kit-fabric.dtsi (or overlay at boot)
+// Note: fabric-bus has #address-cells=<2> #size-cells=<2>, so reg takes 4 cells.
+counter@60020000 {
+    compatible = "mycompany,counter";   // your own vendor prefix — "microchip," is reserved
+    reg = &lt;0x0 0x60020000 0x0 0x470&gt;;  // address + size: match the hardware range
+    status = "okay";
+};</code></pre>
+
+<div class="hyp"><b>Do not claim 4 KiB when the hardware decodes ~1 KiB.</b> The crossbar decodes only <code>0x60020000&ndash;0x60020470</code>; an access past the end has no slave and <b>hangs the CPU</b> (Ch 9). Over-claiming in <code>reg</code> licenses the driver to do exactly that. <code>reg</code> must mirror <code>SLAVE2_*_ADDR</code>.</div>
+
+<h2>The complete chain — verified</h2>
+<div class="diagram">Verilog (counter.v)              SmartDesign                    Linux
+─────────────────              ────────────                    ─────
+AXI4 slave (burst-capable)    Instantiate in                  Device tree node
+  ↓                             FIC_0_PERIPHERALS                ↓
+32-bit counter @ 0x00            ↓                             fabric-bus@40000000/
+Increment @ 1 Hz                 Connect to crossbar             counter@60020000
+                                  slave2 (0x60020000)              ↓
+                                  ↓                             Platform bus enumerates
+Crossbar routes 0x60020000     Build → bitstream → flash          ↓
+  to slave2                       ↓                             /sys/bus/platform/devices/
+                                  ↓                             counter@60020000
+CPU readl(0x60020000)            Board boots, fabric loads         ↓
+  ↓                             Device tree says "counter         Driver binds,
+  → AXI transaction               exists at 0x60020000"           probe() runs,
+  → counter.v responds                                              ioremap() maps</div>
+
+<h2>What you'll drive vs. what I'll handle</h2>
+<table>
+<tr><th>Stage</th><th>I handle</th><th>You drive</th></tr>
+<tr><td>Verilog</td><td><s>Write the AXI4 slave</s> — done (burst-capable, Ch 9/14)</td><td>Read it; it is yours to extend</td></tr>
+<tr><td>SmartDesign</td><td><s>Instantiate component, wire to slave2, assign address</s> — done</td><td>—</td></tr>
+<tr><td>Build</td><td><s>Synthesize → place-and-route → job → flash</s> — done (builds on the Xeon, flashes from the thinkpad)</td><td>—</td></tr>
+<tr><td>Device tree</td><td>—</td><td>Add <code>counter@60020000</code> node</td></tr>
+<tr><td>Kernel driver</td><td>—</td><td>Write platform driver: <code>probe()</code>, <code>ioremap()</code>, <code>readl()</code></td></tr>
+<tr><td>Verification</td><td>Hardware side done: <code>devmem2 0x60020000 w</code> increments once per second</td><td>Driver side: device appears in <code>/sys/bus/platform/devices/</code>, probe runs, <code>readl()</code> increments</td></tr>
+</table>
+
+<div class="fact"><b>The learning goal:</b> You're not learning Verilog/FPGA design as a skill — you're learning <b>how the full chain works</b> (hardware → device tree → platform bus → driver) and <b>how to write a kernel driver</b>. The Verilog is a means to an end: it's the hardware that makes the driver interesting.</div>
+
+<h2>Next steps</h2>
+<ol>
+<li><s>Write the RTL and wire it into SmartDesign</s> — done; counter verified on silicon (Dec 13).</li>
+<li><b>You modify the device tree</b> — add <code>counter@60020000</code> under <code>fabric-bus@40000000</code> with <code>reg = &lt;0x0 0x60020000 0x0 0x470&gt;</code>.</li>
+<li><b>You write the platform driver</b> — <code>probe()</code> maps the registers, reads COUNTER, verifies it increments.</li>
+<li><b>Verify the chain together</b> — device appears in <code>/sys/bus/platform/devices/</code>, driver binds, <code>readl()</code> returns incrementing values.</li>
+</ol>
+
+<div class="nav">
+<a href="ch11-smartdesign-to-bitstream.html">← Chapter 11</a>
+<a class="home" href="index.html">⌂ Home</a>
+<a href="index.html">Index →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PolarFire FIC0/AXI Tutorial Book — Index</title>
+<style>
+:root{--fg:#1a1a2e;--muted:#5a5a72;--accent:#0f4c81;--accent2:#e8f0f8;--border:#d8dce6;--card:#ffffff;--bg:#f4f6fa;--code:#f0f2f7;--warn:#8a5a00;--warnbg:#fff6e0;--ok:#1d6b3a;--okbg:#e8f5ec}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);margin:0;line-height:1.55}
+.wrap{max-width:880px;margin:0 auto;padding:2rem 1.25rem 4rem}
+h1{font-size:1.7rem;margin:0 0 .25rem}
+.sub{color:var(--muted);margin:0 0 2rem}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.5rem}
+nav.toc h2{margin:0 0 .5rem;font-size:1.05rem;color:var(--accent)}
+nav.toc ol{margin:0;padding-left:1.4rem}
+nav.toc li{margin:.35rem 0}
+nav.toc a{color:var(--accent);text-decoration:none}
+nav.toc a:hover{text-decoration:underline}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+@media(max-width:700px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1rem 1.25rem}
+.card h3{margin:0 0 .4rem;font-size:1.05rem}
+.card h3 a{color:var(--accent);text-decoration:none}
+.card h3 a:hover{text-decoration:underline}
+.card p{margin:0;color:var(--muted);font-size:.92rem}
+.card .tag{display:inline-block;font-size:.72rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:var(--accent2);border-radius:999px;padding:.1rem .55rem;margin-bottom:.5rem}
+.status{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:8px;padding:.9rem 1.1rem;margin-bottom:1.5rem;font-size:.95rem}
+.status b{color:var(--accent)}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px solid var(--border);padding-top:1rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>PolarFire FIC0 / AXI Tutorial Book</h1>
+<p class="sub">Custom AXI peripheral (counter / base / DIP-switch) + Linux platform driver, on the Microchip PolarFire SoC Discovery Kit (MPFS095T). Last updated: December 18, 2026.</p>
+
+<div class="status">
+<b>Current state:</b> the counter is <b>running on the board</b> — reads of <code>0x60020000</code> increment by 1 each second (Dec 13). The full pipeline (Verilog &rarr; simulation &rarr; synthesis &rarr; place-and-route &rarr; flash &rarr; Linux read) has been exercised end to end. See the <a href="session-log.html">session log</a> for the running record and current status; chapters ch01&ndash;ch15 are the teaching material (ch15 is the living cookbook). <b>Dec 18:</b> the device-tree/driver path is mapped — the DTB ships inside <code>fitImage</code>, the counter node is the verified gap, and both routes to add it (runtime overlay / permanent rebuild) plus the driver-binding mechanism are documented in <a href="ch07-linux-side.html#where-dt-lives">ch07</a> and <a href="ch12-ip-reality-platform-bus.html#binding">ch12</a>.
+</div>
+
+<nav class="toc">
+<h2>Contents</h2>
+<ol>
+<li><a href="ch01-objective.html">Chapter 1 — Goal &amp; Requirements</a> (the three-stage build plan, register spec, teaching protocol)</li>
+<li><a href="ch02-environment.html">Chapter 2 — Hardware &amp; Software Environment</a> (board, thinkpad, Libero, repo, access)</li>
+<li><a href="ch03-smartdesign.html">Chapter 3 — SmartDesign &amp; AXI Concepts</a> (components, ports, bus interfaces, the AUTOSAR analogy)</li>
+<li><a href="ch04-fic0-topology.html">Chapter 4 — The FIC0 Topology</a> (FIC_0_PERIPHERALS, the four components, the two AXI paths)</li>
+<li><a href="ch05-address-map.html">Chapter 5 — The Address Map</a> (the Dec 5 discovery: START_ADDR/END_ADDR parameters, full slave table)</li>
+<li><a href="ch06-mss-lsram.html">Chapter 6 — MSS_LSRAM: Why "MSS"?</a> (fabric SRAM, dual interfaces, the naming question)</li>
+<li><a href="ch07-linux-side.html">Chapter 7 — The Linux Side</a> (device tree, ioremap, platform driver roadmap)</li>
+<li><a href="ch08-facts-commands.html">Chapter 8 — Facts &amp; Commands</a> (every verified fact, every command, session log)</li>
+<li><a href="ch09-axi-slave-protocol.html">Chapter 9 — The AXI Slave Protocol</a> (what your Verilog must implement: five channels, handshaking, bursts, and the golden rule)</li>
+<li><a href="ch10-software-to-verilog.html">Chapter 10 — From Software to Verilog</a> (the conceptual bridge: circuits vs. instructions, the 125 MHz clock, parallel always blocks)</li>
+<li><a href="ch11-smartdesign-to-bitstream.html">Chapter 11 — From SmartDesign to Bitstream</a> (the build pipeline: project creation, HDL import, component wrapping, synthesis, place-and-route, programming data export)</li>
+<li><a href="ch12-ip-reality-platform-bus.html">Chapter 12 — IP Reality & Platform Bus</a> (what's actually in the IP catalog, why custom peripherals = custom Verilog, how Linux enumerates devices before any driver exists)</li>
+<li><a href="ch13-component-wrap.html">Chapter 13 — Component Wrap</a> (create_hdl_core + hdl_core_add_bif: from Verilog to SmartDesign component)</li>
+<li><a href="ch14-testing.html">Chapter 14 — Testing</a> (what/why/how: iverilog sim, yosys synth, the 7-test suite, two real bugs caught)</li>
+<li><a href="ch15-cookbook.html">Chapter 15 — The Cookbook</a> (every line of the custom design in dependency order — RTL, wrapper, imports, wiring, addresses, build, flash, tests — maintained as the project grows)</li>
+<li><a href="lessons.html">Field Notes — Lessons Learned</a> (the condensed transferable lessons: debugging method, hardware truths, build flow)</li>
+<li><a href="session-log.html">Session Log</a> (work journal: what happened each session, current state, next steps)</li>
+<li><a href="glossary.html">Glossary</a> (every term defined: MSS, FIC, crossbar, LSRAM, DMA, etc.)</li>
+</ol>
+</nav>
+
+<div class="grid">
+<div class="card"><span class="tag">Ch 1</span><h3><a href="ch01-objective.html">Goal &amp; Requirements</a></h3><p>The end goal: COUNTER (RO, 1 Hz), BASE (RW, accumulates), STATUS (RO), DIP-switch-gated writes enforced in hardware, surfaced as Linux errors. The three-stage build plan.</p></div>
+<div class="card"><span class="tag">Ch 2</span><h3><a href="ch02-environment.html">Hardware &amp; Software</a></h3><p>MPFS095T board, thinkpad relay, Libero 2026.1, reference design repo paths, SSH/UART access, power control.</p></div>
+<div class="card"><span class="tag">Ch 3</span><h3><a href="ch03-smartdesign.html">SmartDesign &amp; AXI Concepts</a></h3><p>What a SmartDesign is, scalar/bus/bif ports, sd_connect_pins, pin slices, and why AXI is parallel hardware, not packets.</p></div>
+<div class="card"><span class="tag">Ch 4</span><h3><a href="ch04-fic0-topology.html">The FIC0 Topology</a></h3><p>FIC_0_PERIPHERALS internals: DMA_CONTROLLER, DMA_INITIATOR, FIC0_INITIATOR (CoreAXI4INTERCONNECT), MSS_LSRAM. The processor path and the DMA path.</p></div>
+<div class="card"><span class="tag">Ch 5</span><h3><a href="ch05-address-map.html">The Address Map</a></h3><p>Where FIC0 address decoding actually lives: SLAVE*_START_ADDR / SLAVE*_END_ADDR on the interconnect core. Full 32-slave table, free space, and the false-negative grep lesson.</p></div>
+<div class="card"><span class="tag">Ch 6</span><h3><a href="ch06-mss-lsram.html">MSS_LSRAM: Why "MSS"?</a></h3><p>Fabric SRAM presented over AXI (FIC0 side) and AHB-Lite (MSS side). The name describes accessibility, not location. Open verification items.</p></div>
+<div class="card"><span class="tag">Ch 7</span><h3><a href="ch07-linux-side.html">The Linux Side</a></h3><p>Device tree vs. hardware map agreement, ioremap/readl/writel, platform driver structure, propagating AXI write errors to userspace. The next investigation.</p></div>
+<div class="card"><span class="tag">Ch 8</span><h3><a href="ch08-facts-commands.html">Facts &amp; Commands</a></h3><p>Every established fact, every command run with its result, and the cautions list — the reference appendix.</p></div>
+<div class="card"><span class="tag">Ch 9</span><h3><a href="ch09-axi-slave-protocol.html">The AXI Slave Protocol</a></h3><p>What your Verilog must implement to be a well-behaved AXI peripheral: the five channels, VALID/READY handshaking, burst mechanics, and the golden rule (always answer).</p></div>
+<div class="card"><span class="tag">Ch 10</span><h3><a href="ch10-software-to-verilog.html">From Software to Verilog</a></h3><p>The conceptual bridge: circuits vs. instructions, the 125 MHz FIC_0_CLK, parallel always blocks, and the mental model shift for someone coming from C/driver work.</p></div>
+<div class="card"><span class="tag">Ch 11</span><h3><a href="ch11-smartdesign-to-bitstream.html">From SmartDesign to Bitstream</a></h3><p>The complete build pipeline: how a SmartDesign block diagram becomes a bitstream the board loads. Project creation, HDL import, component wrapping, synthesis, place-and-route, and programming data export — grounded in the actual reference design Tcl.</p></div>
+<div class="card"><span class="tag">Ch 12</span><h3><a href="ch12-ip-reality-platform-bus.html">IP Reality & Platform Bus</a></h3><p>What Microchip's IP catalog actually contains (and doesn't), why custom peripherals = custom Verilog, and how Linux enumerates a device before any driver exists. The two facts that shape the entire build plan.</p></div>
+<div class="card"><span class="tag">Ch 13</span><h3><a href="ch13-component-wrap.html">Component Wrap</a></h3><p><code>create_hdl_core</code> + <code>hdl_core_add_bif</code>: how plain Verilog becomes a SmartDesign component you can drop into the block diagram. Plus the two registration steps everyone forgets.</p></div>
+<div class="card"><span class="tag">Ch 14</span><h3><a href="ch14-testing.html">Testing</a></h3><p>What to test, why, and how: iverilog simulation, the testbench suite, yosys as a second opinion, and the two real RTL bugs the tests caught before hardware ever saw them.</p></div>
+<div class="card"><span class="tag">Ref</span><h3><a href="glossary.html">Glossary</a></h3><p>Every hardware term defined in software terms: MSS, FIC, crossbar, LSRAM, AXI channels, handshaking, bitstream, and the rest.</p></div>
+<div class="card"><span class="tag">Ch 15</span><h3><a href="ch15-cookbook.html">The Cookbook</a></h3><p>The living recipe: every line of the custom design, in dependency order, linked to the exact GitHub lines at a pinned commit. Start here when you want to change or extend the design.</p></div>
+<div class="card"><span class="tag">Notes</span><h3><a href="lessons.html">Field Notes — Lessons Learned</a></h3><p>The condensed version: 17 lessons on debugging method, AXI realities, and the build flow — each one linked to the chapter with the full story. Read this first when you come back after a week away.</p></div>
+<div class="card"><span class="tag">Log</span><h3><a href="session-log.html">Session Log</a></h3><p>The work journal: what happened each session, current state, and next steps. Kept separate from the teaching chapters so the book stays instructional.</p></div>
+</div>
+
+<footer>
+Generated by Hermes Agent from the tutorial handoff (<code>fic0-tutorial-handoff.md</code>, Dec 4 2026) plus the Dec 5 2026 session. Keep each chapter's "observed facts vs. hypotheses" discipline when updating.
+</footer>
+</div>
+</body>
+</html>

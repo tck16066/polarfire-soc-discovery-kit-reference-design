@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 6 — MSS_LSRAM: Why "MSS"? — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+.snippet .hl{background:#f9e2af33;border-radius:3px;padding:0 2px}
+.xref{background:var(--accent2);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin:1rem 0}
+.xref h4{margin:0 0 .5rem;color:var(--accent);font-size:.95rem}
+.xref table{margin:0}
+.xref td:first-child{font-family:ui-monospace,monospace;font-size:.85rem;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 6 — MSS_LSRAM: Why "MSS"?</h1>
+<p class="sub">The December 5 naming question: the SRAM is in the fabric, so why does its instance name say MSS? Every claim traced to a file and line.</p>
+
+<div class="q"><b>The question:</b> "My recollection is that the FPGA implements an SRAM, and it is called LSRAM — that's the 4K region. Why does it say 'MSS' though, if it's implemented in the FPGA?"</div>
+
+<h2>Repository provenance</h2>
+<p>All file paths and line numbers refer to:</p>
+<ul>
+<li><b>Repo:</b> <code>https://github.com/polarfire-soc/polarfire-soc-discovery-kit-reference-design</code></li>
+<li><b>Version:</b> tag <code>v2026.10</code>, commit <code>a84023d1</code> (2026-08-31), branch <code>main</code>, working tree clean</li>
+<li><b>Local checkout:</b> <code>~/fpga/src/polarfire-soc-discovery-kit-reference-design</code> on the Xeon build machine</li>
+</ul>
+
+<h2>The short answer</h2>
+<p><b>"MSS" describes access, not location.</b> <code>MSS_LSRAM</code> is a SmartDesign <i>instance name</i>. The instance wraps Microchip's <code>PF_SRAM_AHBL_AXI</code> IP core, whose purpose is to expose FPGA fabric SRAM over <b>two</b> interfaces:</p>
+<ul>
+<li>an <b>AXI</b> slave interface — for fabric-side masters (the CPU through the FIC0 interconnect; this is the <code>0x60000000</code> 4 KiB slot), and</li>
+<li>an <b>AHB-Lite</b> interface — for the MSS-side bus.</li>
+</ul>
+<p>The SRAM cells are in the <b>fabric</b> (PolarFire LSRAM blocks). The name is shorthand for "the LSRAM that the MSS can also see."</p>
+
+<h2>Why the MSS cares about fabric SRAM</h2>
+<p>The PolarFire SoC MSS has its own cache hierarchy and expects fast memory the cores can load from and execute out of. Without a bridge, the only fast memory is external DDR behind the DDR controller. The <code>MSS_LSRAM</code> instance is that bridge: fabric SRAM presented as an AXI target on the FIC0 interconnect <b>and</b> on the MSS side, so the cores' bus masters can reach it directly — usable as tightly-coupled scratchpad or boot/code space.</p>
+
+<div class="diagram">                    ┌─────────────────────────────────┐
+                    │         FPGA FABRIC              │
+                    │                                 │
+                    │   ┌───────────────────────┐     │
+                    │   │   MSS_LSRAM instance  │     │
+                    │   │   (PF_SRAM_AHBL_AXI)  │     │
+                    │   │                       │     │
+                    │   │   20 KiB SRAM cells   │     │
+                    │   │   (PolarFire LSRAM)   │     │
+                    │   └───────────┬───────────┘     │
+                    │               │                 │
+                    │    AXI slave  │  AHB-Lite       │
+                    │    interface  │  interface      │
+                    └───────────────┼─────────────────┘
+                                    │
+                    ┌───────────────┴─────────────────┐
+                    │         MSS (hard CPU block)     │
+                    │                                 │
+                    │   U54 cores ←→ L1/L2 cache ←→   │
+                    │   bus masters that can reach    │
+                    │   the AHB-Lite side             │
+                    └─────────────────────────────────┘
+
+The "MSS" in the name refers to the MSS-side accessibility,
+not the physical location of the SRAM cells.</div>
+
+<h2>The IP configuration (observed)</h2>
+<p>Source: <a href="repo/script_support/components/MSS_LSRAM.tcl"><code>script_support/components/MSS_LSRAM.tcl</code></a> (entire file, 27 lines):</p>
+<pre><code># Exporting Component Description of <a href="glossary.html#mss-lsram">MSS_LSRAM</a> to TCL
+# Family: PolarFireSoC
+# Part Number: MPFS095T-1FCSG325E
+# Create and Configure the core component MSS_LSRAM
+create_and_configure_core -core_vlnv {Actel:SystemBuilder:<a href="glossary.html#pf-sram-ahbl-axi">PF_SRAM_AHBL_AXI</a>:*} -component_name {MSS_LSRAM} -params {\
+    "AXI4_AWIDTH:32" \
+    "AXI4_DWIDTH:64" \
+    "AXI4_IDWIDTH:8" \
+    "AXI4_IFTYPE_RD:T" \
+    "AXI4_IFTYPE_WR:T" \
+    "AXI4_WRAP_SUPPORT:F" \
+    "BYTEENABLES:1" \
+    "BYTE_ENABLE_WIDTH:8" \
+    "B_REN_POLARITY:2" \
+    "CASCADE:1" \
+    "ECC_OPTIONS:0" \
+    "FABRIC_INTERFACE_TYPE:1" \
+    "IMPORT_FILE:" \
+    "INIT_RAM:F" \
+    "LPM_HINT:0" \
+    "PIPELINE_OPTIONS:1" \
+    "RDEPTH:2048" \
+    "RWIDTH:80" \
+    "USE_NATIVE_INTERFACE:F" \
+    "WDEPTH:2048" \
+    "WWIDTH:80" }</code></pre>
+<p>Capacity if interpreted as 2048 × 80 bits: <b>20 KiB</b>. Note the internal width is 80 bits while the AXI data width is 64 (highlighted above).</p>
+
+<h2>Cross-file link: <a href="glossary.html#mss-lsram">MSS_LSRAM</a> in the larger design</h2>
+<div class="xref">
+<h4>How MSS_LSRAM appears across files</h4>
+<table>
+<tr><th>File</th><th>Line</th><th>What it shows</th></tr>
+<tr><td><a href="repo/script_support/components/MSS_LSRAM.tcl"><code>MSS_LSRAM.tcl</code></a></td><td><a href="repo/script_support/components/MSS_LSRAM.tcl#L5">5</a></td><td>IP declaration: <code>Actel:SystemBuilder:<a href="glossary.html#pf-sram-ahbl-axi">PF_SRAM_AHBL_AXI</a>:*</code> with full parameter set</td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a></td><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L218">~218</a></td><td>Instantiation: <code>sd_instantiate_component MSS_LSRAM</code></td></tr>
+<tr><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a></td><td><a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl#L232">~232</a></td><td><a href="glossary.html#axi">AXI</a> connection: <code>FIC0_INITIATOR:AXI4mslave1 → MSS_LSRAM:AXI4_Slave</code></td></tr>
+<tr><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a></td><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1152">1152–1156</a></td><td>Address range: <code>SLAVE1_START_ADDR:0x60000000</code> to <code>SLAVE1_END_ADDR:0x60000fff</code> (4 KiB)</td></tr>
+<tr><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a></td><td><a href="repo/script_support/components/FIC0_INITIATOR.tcl#L1153">1153</a></td><td>Data width: <code>SLAVE1_DATA_WIDTH:64</code> (matches <code>AXI4_DWIDTH:64</code> in MSS_LSRAM.tcl)</td></tr>
+</table>
+<p><b>The chain:</b> MSS_LSRAM.tcl defines the IP → FIC_0_PERIPHERALS.tcl instantiates it and wires its AXI slave to interconnect port 1 → FIC0_INITIATOR.tcl assigns that port the address range <code>0x60000000–0x60000fff</code>. Three files, one component.</p>
+</div>
+
+<h2>Open verification items</h2>
+<div class="hyp"><b>Not yet verified from Microchip documentation:</b>
+<ul style="margin:.4rem 0">
+<li>What the extra 16 bits (80 vs. 64) are. Tempting to assume ECC, but <code>ECC_OPTIONS:0</code> means ECC is disabled — do not assert ECC or metadata without checking the IP docs.</li>
+<li>Whether the MSS-side (AHB-Lite) path is actually wired up in <i>this</i> reference design's <code>MSS_WRAPPER</code>, or whether only the AXI/FIC0 path is live.</li>
+<li>The exact intended use (boot vs. scratchpad vs. cache-fill).</li>
+</ul>
+Where to confirm: <a href="repo/script_support/components/MSS_WRAPPER.tcl"><code>script_support/components/MSS_WRAPPER.tcl</code></a> — whether it exposes an AHB-Lite or second AXI port looping back to MSS_LSRAM.</div>
+
+<h2>Side topic closed: DRAM</h2>
+<p>The user asked whether DRAM could be implemented. Conceptual answer: an FPGA can implement a DRAM <i>controller</i> for external DRAM, but ordinary fabric does not provide DRAM cells (block RAM is SRAM-based). The MSS includes DDR memory-controller functionality; fabric access to system DDR may be possible through appropriate MSS interfaces, but the exact path is unverified. Not the current task.</p>
+
+<div class="nav">
+<a href="ch05-address-map.html">← Chapter 5</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch07-linux-side.html">Chapter 7: The Linux Side →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>
