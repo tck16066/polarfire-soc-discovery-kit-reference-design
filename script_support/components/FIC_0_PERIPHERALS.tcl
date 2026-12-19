@@ -219,9 +219,17 @@ sd_instantiate_component -sd_name ${sd_name} -component_name {MSS_LSRAM} -instan
 
 
 
+# Add COUNTER_AXI_SLAVE instance (full AXI4 slave, connects to FIC0_INITIATOR slave2 @ 0x60020000)
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -instance_name {COUNTER_AXI_SLAVE}
+
+# DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}
+
+
+
 # Add scalar net connections
-sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }
 
 
@@ -231,6 +239,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"AXI4mslave0" "DMA_INITIATOR:AXI
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4InitiatorDMA_IF" "DMA_INITIATOR:AXI4mmaster0" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4TargetCtrl_IF" "FIC0_INITIATOR:AXI4mslave0" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave1" "MSS_LSRAM:AXI4_Slave" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave3" "DEBUG_SLAVE:AXI4SLAVE" }
 
 # Re-enable auto promotion of pins of type 'pad'
 auto_promote_pad_pins -promote_all 1

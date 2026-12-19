@@ -1,0 +1,235 @@
+// counter_axi_slave.v  — burst-capable AXI4 slave (register file) + heartbeat
+//
+// ROOT-CAUSE FIX: the MSS issues 64-bit AXI reads/writes. The CoreAXI4INTERCONNECT
+// splits these into a 2-beat burst (ARLEN=1 / AWLEN=1) for this 32-bit slave.
+// The previous RTL only accepted LEN==0, so a burst read/write HUNG the bus
+// (asserted ARREADY but never produced RVALID/BVALID). The working DMA controller
+// handles bursts — this now does too, so it behaves like the DMA/LSRAM.
+//
+// Registers: 0x00 COUNTER (RO, 1 Hz), 0x04 BASE (RW), 0x0C HEARTBEAT (RO, @ACLK)
+//
+// Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
+// the final beat. Unmapped single-beat reads -> SLVERR; burst filler -> OKAY/0.
+
+`default_nettype none
+
+module counter_axi_slave (
+    input  wire        ACLK,
+    input  wire        ARESETn,
+
+    input  wire [7:0]  AWID,
+    input  wire [31:0] AWADDR,
+    input  wire [7:0]  AWLEN,
+    input  wire [2:0]  AWSIZE,
+    input  wire [1:0]  AWBURST,
+    input  wire        AWLOCK,
+    input  wire [3:0]  AWCACHE,
+    input  wire [2:0]  AWPROT,
+    input  wire [3:0]  AWQOS,
+    input  wire [3:0]  AWREGION,
+    input  wire        AWVALID,
+    output wire        AWREADY,
+    input  wire [0:0]  AWUSER,
+
+    input  wire [31:0] WDATA,
+    input  wire [3:0]  WSTRB,
+    input  wire        WLAST,
+    input  wire        WVALID,
+    output wire        WREADY,
+    input  wire [0:0]  WUSER,
+
+    output wire [7:0]  BID,
+    output wire [1:0]  BRESP,
+    output wire        BVALID,
+    input  wire        BREADY,
+    output wire [0:0]  BUSER,
+
+    input  wire [7:0]  ARID,
+    input  wire [31:0] ARADDR,
+    input  wire [7:0]  ARLEN,
+    input  wire [2:0]  ARSIZE,
+    input  wire [1:0]  ARBURST,
+    input  wire        ARLOCK,
+    input  wire [3:0]  ARCACHE,
+    input  wire [2:0]  ARPROT,
+    input  wire [3:0]  ARQOS,
+    input  wire [3:0]  ARREGION,
+    input  wire        ARVALID,
+    output wire        ARREADY,
+    input  wire [0:0]  ARUSER,
+
+    output wire [7:0]  RID,
+    output wire [31:0] RDATA,
+    output wire [1:0]  RRESP,
+    output wire        RLAST,
+    output wire        RVALID,
+    input  wire        RREADY,
+    output wire [0:0]  RUSER
+);
+
+    localparam [7:0] REG_COUNTER   = 8'h00;
+    localparam [7:0] REG_BASE      = 8'h04;
+    localparam [7:0] REG_HEARTBEAT = 8'h0C;
+    localparam [1:0] RESP_OKAY   = 2'b00;
+    localparam [1:0] RESP_SLVERR = 2'b10;   // AXI: SLVERR=10 (2'b01 is EXOKAY)
+
+    // ---------------- 1 Hz divider (125 MHz) ----------------
+    localparam [26:0] CLK_DIV_MAX = 27'd125_000_000 - 1;
+    reg [26:0] clk_div;
+    wire tick_1hz = (clk_div == CLK_DIV_MAX);
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) clk_div <= 27'd0;
+        else if (tick_1hz) clk_div <= 27'd0;
+        else clk_div <= clk_div + 1'b1;
+    end
+
+    // ---------------- registers ----------------
+    reg [31:0] counter;
+    reg [31:0] heartbeat;
+    reg [31:0] base;
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            counter   <= 32'd0;
+            heartbeat <= 32'd0;
+        end else begin
+            if (tick_1hz) counter <= counter + 1'b1;
+            heartbeat <= heartbeat + 1'b1;
+        end
+    end
+
+    // ================= READ path (burst-capable) =================
+    assign ARREADY = !rd_busy;
+    wire ar_accept   = ARVALID && ARREADY;
+    wire r_handshake = r_valid && RREADY;
+
+    reg        rd_busy;      // a burst is in progress
+    reg        r_valid;
+    reg        r_last;
+    reg [31:0] r_data;
+    reg [1:0]  r_resp;
+    reg [7:0]  rid_r;
+    reg [0:0]  ruser_r;
+    reg [31:0] r_addr;
+    reg [7:0]  r_cnt;        // beats remaining
+    reg        r_issingle;   // ARLEN==0 at accept
+    reg [7:0]  arid_latch;
+
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            rd_busy <= 1'b0; r_valid <= 1'b0; r_last <= 1'b0; r_data <= 32'd0;
+            r_resp <= RESP_OKAY; rid_r <= 8'd0; ruser_r <= 1'b0; r_addr <= 32'd0;
+            r_cnt <= 8'd0; r_issingle <= 1'b1; arid_latch <= 8'd0;
+        end else begin
+            // clear RVALID after a handshake
+            if (r_handshake) r_valid <= 1'b0;
+
+            // accept a new read address when idle
+            if (ar_accept) begin
+                r_addr    <= ARADDR;
+                r_cnt     <= ARLEN + 8'd1;
+                arid_latch<= ARID;
+                r_issingle<= (ARLEN == 8'd0);
+                rd_busy   <= 1'b1;
+            end
+
+            // present the next beat
+            if (rd_busy && !r_valid) begin
+                r_valid  <= 1'b1;
+                r_last   <= (r_cnt == 8'd1);
+                rid_r    <= arid_latch;
+                ruser_r  <= ARUSER;
+                case (r_addr[7:0])
+                    REG_COUNTER:   begin r_data <= counter;   r_resp <= RESP_OKAY;   end
+                    REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
+                    REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
+                    default:       begin r_data <= 32'd0;
+                                         r_resp <= r_issingle ? RESP_SLVERR : RESP_OKAY; end
+                endcase
+                r_addr <= r_addr + 32'd4;
+                if (r_cnt == 8'd1) begin
+                    rd_busy <= 1'b0;
+                    r_cnt   <= 8'd0;
+                end else begin
+                    r_cnt <= r_cnt - 8'd1;
+                end
+            end
+        end
+    end
+
+    assign RID    = rid_r;
+    assign RDATA  = r_data;
+    assign RRESP  = r_resp;
+    assign RLAST  = r_last;
+    assign RVALID = r_valid;
+    assign RUSER  = ruser_r;
+
+    // ================= WRITE path (burst-capable) =================
+    assign AWREADY = !wr_busy;
+    assign WREADY  = wr_busy;
+    wire aw_accept = AWVALID && AWREADY;
+    wire w_accept  = WVALID  && WREADY;
+
+    reg        wr_busy;      // AW accepted, collecting W beats
+    reg [31:0] w_addr;       // current beat address
+    reg [7:0]  wid_latch;
+    reg        w_start_ok;   // start address is a known register
+    reg        b_valid;
+    reg [1:0]  b_resp;
+    reg [7:0]  bid_r;
+    reg [0:0]  buser_r;
+
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            wr_busy <= 1'b0; w_addr <= 32'd0; wid_latch <= 8'd0; base <= 32'd0;
+            w_start_ok <= 1'b1;
+            b_valid <= 1'b0; b_resp <= RESP_OKAY; bid_r <= 8'd0; buser_r <= 1'b0;
+        end else begin
+            b_valid <= 1'b0;   // single-cycle B
+
+            if (aw_accept) begin
+                w_addr     <= AWADDR;
+                wid_latch  <= AWID;
+                w_start_ok <= (AWADDR[7:0] == REG_COUNTER) ||
+                              (AWADDR[7:0] == REG_BASE)    ||
+                              (AWADDR[7:0] == REG_HEARTBEAT);
+                wr_busy    <= 1'b1;
+            end
+
+            if (w_accept) begin
+                // apply this W beat to the addressed register (base is RW)
+                if (w_addr[7:0] == REG_BASE) begin
+                    if (WSTRB[0]) base[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) base[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) base[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) base[31:24] <= WDATA[31:24];
+                end
+                w_addr <= w_addr + 32'd4;
+                if (WLAST) begin
+                    wr_busy <= 1'b0;
+                    b_valid <= 1'b1;
+                    bid_r   <= wid_latch;
+                    buser_r <= AWUSER;
+                    b_resp  <= w_start_ok ? RESP_OKAY : RESP_SLVERR;
+                end
+            end
+        end
+    end
+
+    assign BID    = bid_r;
+    assign BRESP  = b_resp;
+    assign BVALID = b_valid;
+    assign BUSER  = buser_r;
+
+    // ================= sim dump =================
+    // synthesis translate_off
+    initial begin
+        if ($test$plusargs("dump")) begin
+            $dumpfile("counter_axi_slave.vcd");
+            $dumpvars(0, counter_axi_slave);
+        end
+    end
+    // synthesis translate_on
+
+endmodule
+
+`default_nettype wire

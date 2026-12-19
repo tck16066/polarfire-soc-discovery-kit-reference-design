@@ -1,3 +1,5 @@
 #Importing and Linking all the HDL source files used in the design
 import_files -library work -hdl_source hdl/apb_arbiter.v
 import_files -library work -hdl_source hdl/APB_PASS_THROUGH.v
+import_files -library work -hdl_source hdl/counter_axi_slave.v
+import_files -library work -hdl_source hdl/debug_slave.v

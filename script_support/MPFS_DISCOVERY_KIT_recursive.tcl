@@ -7,6 +7,8 @@ build_design_hierarchy
 #Sourcing the Tcl files in which HDL+ core definitions are created for HDL modules
 source components/APB_ARBITER.tcl 
 source components/APB_PASS_THROUGH.tcl 
+source components/COUNTER_AXI_SLAVE.tcl
+source components/DEBUG_SLAVE.tcl
 build_design_hierarchy
 
 #Sourcing the Tcl files for creating individual components under the top level
