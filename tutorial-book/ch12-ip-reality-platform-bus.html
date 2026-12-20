@@ -75,9 +75,9 @@ counter@60020000 {              →   Creates platform device     →   Matches 
 
 <div class="fact"><b>Key insight:</b> You can verify the device exists <b>before</b> writing any driver. Just check:
 <ul>
-<li><code>ls /sys/bus/platform/devices/</code> — should show <code>60020000.counter</code> (DT devices are named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — the live board already has <code>60000000.uio</code> and <code>60010000.dma-controller</code>, verified Dec 18)</li>
-<li><code>cat /proc/device-tree/fabric-bus@40000000/counter@60020000/compatible</code> — should show <code>mycompany,counter</code></li>
-<li><code>cat /sys/bus/platform/devices/60020000.counter/uevent</code> — shows <code>DRIVER=</code> (empty = no driver bound yet)</li>
+<li><code>ls /sys/bus/platform/devices/</code> — should show <code>60020000.tkemp-counter</code> (DT devices are named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — the live board already has <code>60000000.uio</code> and <code>60010000.dma-controller</code>, verified Dec 18)</li>
+<li><code>cat /proc/device-tree/fabric-bus@40000000/tkemp-counter@60020000/compatible</code> — should show <code>tkemp,counter</code></li>
+<li><code>cat /sys/bus/platform/devices/60020000.tkemp-counter/uevent</code> — shows <code>DRIVER=</code> (empty = no driver bound yet)</li>
 </ul>
 This is how you debug the device tree / address map <i>before</i> touching the driver.</div>
 
@@ -87,18 +87,34 @@ This is how you debug the device tree / address map <i>before</i> touching the d
 <p>"The kernel matches on <code>compatible</code>" is the whole story at 30,000 feet. The mechanism, by name:</p>
 <ol>
 <li>At boot the DTB is unflattened into <code>struct device_node</code> objects (<code>unflatten_device_tree()</code>) and exposed to userspace under <code>/proc/device-tree</code> and <code>/sys/firmware/devicetree/base</code>.</li>
-<li><code>of_platform_default_populate()</code> walks the tree; every node with a valid <code>compatible</code> under a bus node becomes a <b>platform device</b>, named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — our node yields <code>60020000.counter</code> (the bus itself shows up as <code>22000000.fabric-bus</code>). Nodes with <code>status = "disabled"</code> are skipped entirely; they never become devices.</li>
+<li><code>of_platform_default_populate()</code> walks the tree; every node with a valid <code>compatible</code> under a bus node becomes a <b>platform device</b>, named <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> — our node yields <code>60020000.tkemp-counter</code> (the bus itself shows up as <code>22000000.fabric-bus</code>). Nodes with <code>status = "disabled"</code> are skipped entirely; they never become devices.</li>
 <li>When a <code>platform_driver</code> registers, <code>platform_match()</code> compares the driver's <code>of_match_table</code> against each device's <code>compatible</code> (falling back to <code>driver.name</code> vs. the device name). First match wins.</li>
-<li>On a match the driver's <code>probe()</code> runs. <code>MODULE_DEVICE_TABLE(of, ids)</code> also emits a modalias (an <code>alias of:NcounterT&lt;null&gt;Cmycompany,counter</code> line in <code>/lib/modules/.../modules.alias</code>), so udev can autoload the module when the device appears — including later, when an overlay adds it at runtime.</li>
+<li>On a match the driver's <code>probe()</code> runs. <code>MODULE_DEVICE_TABLE(of, ids)</code> also emits a modalias (an <code>alias of:N...</code> line in <code>/lib/modules/.../modules.alias</code>), so udev can autoload the module when the device appears — including later, when an overlay adds it at runtime. On this board the verified string is <code>of:Ntkemp-counterT(null)Ctkemp,counter</code>.</li>
 </ol>
+
+<h4>The same chain at runtime: what happens when an overlay attaches a node</h4>
+<p>The four steps above describe <b>boot</b>. An overlay apply enters the same machine through a different door, and two preconditions in it are easy to miss. Verified against <code>drivers/of/platform.c</code> and <code>drivers/of/dynamic.c</code>:</p>
+<ol>
+<li><b>Attach fires a reconfig notifier.</b> The changeset attaches the node, raising <code>OF_RECONFIG_CHANGE_ADD</code>; <code>of_platform_notify()</code> is registered on that chain and calls <code>of_platform_device_create()</code>. Same endpoint as boot enumeration — the device appears in <code>/sys/bus/platform/devices/</code> with no reboot.</li>
+<li><b>Precondition: the parent must be a populated bus.</b> The notifier bails unless the parent is the root or carries <code>OF_POPULATED_BUS</code>:
+<pre><code>if (!of_node_is_root(parent) &amp;&amp;
+    !of_node_check_flag(parent, OF_POPULATED_BUS))
+        return NOTIFY_OK;       /* not for us */</code></pre>
+<code>fabric-bus@40000000</code> satisfies this — it is itself a platform device (<code>22000000.fabric-bus</code>, verified on the board). Target a parent that is not a populated bus and you get a node in the tree but <b>no device and no probe</b>, silently.</li>
+<li><b>Precondition: the node must be available.</b> <code>of_device_is_available(np)</code> gates creation; <code>status = "okay"</code> passes, <code>"disabled"</code> is skipped with no error. The <code>OF_POPULATED</code> flag makes a second attach a no-op.</li>
+<li><b><code>reg</code> becomes a real resource.</b> <code>of_device_alloc()</code> runs <code>of_address_count()</code> then <code>of_address_to_resource()</code> per <code>reg</code> entry, so the driver gets <code>0x60020000&ndash;0x6002046f</code> from <code>platform_get_resource(pdev, IORESOURCE_MEM, 0)</code> — no hardcoded base address, and <code>devm_platform_ioremap_resource()</code> works.</li>
+<li><b>Match, then probe.</b> <code>platform_match()</code> &rarr; <code>of_driver_match_device()</code> compares your <code>of_match_table</code> against the node's <code>compatible</code>. <b>Order does not matter:</b> module loaded after the overlay &rarr; probe at <code>insmod</code>; module loaded first &rarr; probe at overlay apply. The bus reconciles both directions.</li>
+</ol>
+<div class="fact"><b>Verified on the board (Dec 19):</b> applying <code>counter_overlay.dtbo</code> produced <code>60020000.tkemp-counter</code> with <code>modalias</code> <code>of:Ntkemp-counterT(null)Ctkemp,counter</code> and no <code>driver</code> symlink; <code>rmdir</code> removed it again — the full attach/detach round trip with no driver present the whole time.</div>
+<p class="src">Mechanism read from upstream <code>drivers/of/platform.c</code> / <code>dynamic.c</code> (master, fetched Dec 19, 2026); the board runs <code>6.18.17-linux4microchip</code>, so line numbers may differ by a few. Function names are the stable anchors.</p>
 
 <p>When nothing binds, walk the chain in order — each step is one command:</p>
 <table>
 <tr><th>Symptom</th><th>Check</th><th>Means</th></tr>
 <tr><td>Device never appears</td><td><code>ls /sys/bus/platform/devices/ | grep 60020000</code></td><td>the DT node is missing, <code>disabled</code>, or not under a bus with <code>#address-cells</code> set — fix the tree (overlay or rebuild; see <a href="ch07-linux-side.html#where-dt-lives">ch07</a>)</td></tr>
-<tr><td>Device exists, no <code>driver</code> symlink</td><td><code>cat /sys/bus/platform/devices/60020000.counter/modalias</code></td><td>no registered driver matches — check <code>compatible</code> spelling in tree <i>and</i> <code>of_match_table</code>; is the module loaded (<code>lsmod</code>)?</td></tr>
+<tr><td>Device exists, no <code>driver</code> symlink</td><td><code>cat /sys/bus/platform/devices/60020000.tkemp-counter/modalias</code></td><td>no registered driver matches — check <code>compatible</code> spelling in tree <i>and</i> <code>of_match_table</code>; is the module loaded (<code>lsmod</code>)?</td></tr>
 <tr><td>Driver loaded, probe fails</td><td><code>dmesg | tail</code></td><td>probe returned an error — usually an <code>ioremap</code> failure (bad <code>reg</code>) or a missing resource</td></tr>
-<tr><td>Want to retry without rebooting</td><td><code>echo 60020000.counter &gt; /sys/bus/platform/drivers/mycounter/{unbind,bind}</code></td><td>detach/reattach by hand — the bring-up loop</td></tr>
+<tr><td>Want to retry without rebooting</td><td><code>echo 60020000.tkemp-counter &gt; /sys/bus/platform/drivers/mycounter/{unbind,bind}</code></td><td>detach/reattach by hand — the bring-up loop</td></tr>
 </table>
 
 <p>The minimal driver this all points at — the smallest thing that binds to the node above:</p>
@@ -136,7 +152,9 @@ module_platform_driver(mycounter_driver);
 
 MODULE_LICENSE("GPL");</code></pre>
 
-<div class="hyp"><b>Not yet run:</b> this skeleton is the shape, not a verified build — no driver module exists on the board yet. It is written against the node in <a href="ch07-linux-side.html">ch07</a> and the overlay recipe there; the first live test is <code>insmod</code> + <code>dmesg</code>, then the <code>bind</code>/<code>unbind</code> loop above.</div>
+<div class="hyp"><b>Not yet run:</b> this skeleton is the shape, not a verified build — no driver module exists on the board yet. It is written against the node in <a href="ch07-linux-side.html">ch07</a> and the overlay recipe there; the first live test is <code>insmod</code> + <code>dmesg</code>, then the <code>bind</code>/<code>unbind</code> loop above. Substitute your own vendor prefix — on this board the overlay's node carries <code>compatible = "tkemp,counter"</code>, so that is the string the match table must list.</div>
+
+<div class="fact"><b>The build is the real hurdle (verified Dec 19).</b> An out-of-tree module must be built against a kernel build matching the board's <code>6.18.17-linux4microchip-2026.04.1-g7fbe4f69684d</code> — vermagic and <code>Module.symvers</code> have to line up or <code>insmod</code> refuses it. The board has no compiler and no <code>/lib/modules/$(uname -r)/build</code> symlink; the build machine's trees are <code>6.12.33</code>. So the Microchip 6.18 source + that config + a riscv64 cross-toolchain come <i>before</i> the skeleton can load.</div>
 
 <h2>The FIC0 address map — where the counter goes</h2>
 <p>From Chapter 5, the FIC0 crossbar has 32 slave ports. The current state (verified Dec 5):</p>
