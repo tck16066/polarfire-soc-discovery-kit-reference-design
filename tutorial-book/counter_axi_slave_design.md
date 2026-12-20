@@ -50,43 +50,42 @@
 
 ### SmartDesign Instantiation
 ```tcl
-# In FIC_0_PERIPHERALS.tcl
-sd_instantiate_component -sd_name ${sd_name} \
-    -component_name {COUNTER_AXI_SLAVE} \
-    -instance_name {COUNTER_0}
+# In FIC_0_PERIPHERALS.tcl (actual: lines 223, 231, 232, 242)
+sd_instantiate_hdl_core -sd_name ${sd_name} \
+    -hdl_core_name {counter_axi_slave} \
+    -instance_name {COUNTER_AXI_SLAVE}
 
-# Connect clock and reset (already fanned out to other components)
-sd_connect_pins -sd_name ${sd_name} -pin_names {
-    "ACLK" "COUNTER_0:ACLK"
-    "ARESETN" "COUNTER_0:ARESETn"
-}
+# Clock and reset — fanned out on the shared ACLK / ARESETN nets with the
+# other components (DMA_CONTROLLER, DMA_INITIATOR, FIC0_INITIATOR, MSS_LSRAM,
+# DEBUG_SLAVE):
+#   ... "COUNTER_AXI_SLAVE:ACLK" ...          (line 231)
+#   ... "COUNTER_AXI_SLAVE:ARESETn" ...       (line 232)
 
-# Connect AXI slave BIF to FIC0_INITIATOR slave2 (full AXI4, 1:1 BIF match)
-sd_connect_pins -sd_name ${sd_name} -pin_names {
-    "FIC0_INITIATOR:AXI4mslave2" "COUNTER_0:AXI4SLAVE"
-}
+# Connect the AXI slave BIF to FIC0_INITIATOR slave2 (full AXI4, 1:1 BIF match)
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE" }
 ```
 
 ### Address Assignment
-- Slave2 range: 0x60020000–0x60020470 (~1 KiB, already configured in FIC0_INITIATOR.tcl)
-- Device tree node: `counter@60020000` under `fabric-bus@40000000`
-- Register size: 0x1000 (4 KiB, for alignment; crossbar only decodes configured range)
+- Slave2 range: 0x60020000–0x60020470 (aperture 0x470, already configured in FIC0_INITIATOR.tcl as `SLAVE2_START_ADDR`/`SLAVE2_END_ADDR`)
+- Device tree node: `tkemp-counter@60020000` under `fabric-bus@40000000`
+- Aperture: **0x470** — the window the crossbar routes to slave2. The register footprint is far smaller (~0x10). Do not claim 0x1000: addresses past 0x60020470 decode to the interconnect's internal DERR slave (DECERR).
 
 ### Device Tree Node
 ```dts
-counter@60020000 {
-    compatible = "microchip,counter";
-    reg = <0x60020000 0x1000>;
+tkemp-counter@60020000 {
+    compatible = "tkemp,counter";
+    reg = <0x0 0x60020000 0x0 0x470>;
     status = "okay";
 };
 ```
+The parent `fabric-bus@40000000` is `#address-cells = <2>`, `#size-cells = <2>`, so `reg` is four cells. Applied as a runtime overlay: `target-path = "/fabric-bus@40000000";` (the bus has no label) — see ch07 "Compiling the overlay".
 
 ## Linux Driver Interface
 
 ### Platform Driver Match
 ```c
 static const struct of_device_id counter_of_match[] = {
-    { .compatible = "microchip,counter" },
+    { .compatible = "tkemp,counter" },
     { /* end */ }
 };
 ```
@@ -131,7 +130,7 @@ libero script:MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl \
 1. **Review Verilog** — user reviews at "what does this do" level
 2. **SmartDesign integration** — instantiate in FIC_0_PERIPHERALS, wire to slave2
 3. **Build** — synthesize → place-and-route → bitstream
-4. **Device tree** — add counter@60020000 node
+4. **Device tree** — done as a runtime overlay: `tkemp-counter@60020000` under `fabric-bus@40000000` (ch07 "Compiling the overlay")
 5. **Platform driver** — probe(), ioremap(), readl() to verify counter increments
 6. **Stage 2** — make counter = COUNTER + BASE (writable base register)
 7. **Stage 3** — DIP-switch-gated writes (hardware-enforced write protection)
@@ -142,16 +141,16 @@ libero script:MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl \
 - [x] Simulation testbench — **PASSED** (iverilog, **7/7 tests**: reset, base write/read 0xDEADBEEF, counter write-ignored, invalid-address SLVERR, ID echo + RLAST, byte strobes, counter stability; **Xeon Dec 10, full AXI4**)
 - [x] Yosys synthesis — **PASSED** (0 problems, exit 0; **Xeon Dec 10** — yosys 0.63, 563 cells, 245 port bits)
 - [x] Committed to repo — `41623cf` on `counter-peripheral`, pushed to fork
-- [ ] SmartDesign instantiation succeeds
-- [ ] Synthesis completes without errors (Libero on thinkpad)
-- [ ] Place-and-route meets timing at 125 MHz
-- [ ] Bitstream generates successfully
-- [ ] Board boots with new bitstream
-- [ ] Device tree shows counter@60020000 node
-- [ ] `/sys/bus/platform/devices/counter@60020000` exists
-- [ ] Platform driver binds (probe() runs)
-- [ ] `readl(regs + 0x00)` returns incrementing value
-- [ ] Counter increments at ~1 Hz (verify over 10 seconds)
+- [x] SmartDesign instantiation succeeds — `COUNTER_AXI_SLAVE` in `FIC_0_PERIPHERALS.tcl` (line 223), wired to `AXI4mslave2` (line 242)
+- [x] Synthesis completes without errors — 129 LUTs + 144 DFFs
+- [x] Place-and-route meets timing at 125 MHz
+- [x] Bitstream generates successfully
+- [x] Board boots with new bitstream
+- [x] Device tree shows the node — applied as an overlay: `/fabric-bus@40000000/tkemp-counter@60020000`, `compatible = "tkemp,counter"` (verified Dec 19)
+- [x] `/sys/bus/platform/devices/60020000.tkemp-counter` exists (verified Dec 19; unbound)
+- [ ] Platform driver binds (probe() runs) — no platform driver matching `"tkemp,counter"` exists yet
+- [x] Counter read returns incrementing value — verified on silicon via `devmem2` at `0x60020000`
+- [x] Counter increments at ~1 Hz — verified over reads
 
 ## Toolchain (thinkpad, not the Mac)
 

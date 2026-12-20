@@ -81,6 +81,8 @@ counter@60020000 {              →   Creates platform device     →   Matches 
 </ul>
 This is how you debug the device tree / address map <i>before</i> touching the driver.</div>
 
+<div class="fact"><b>Verified live (Dec 19):</b> the real overlay node <code>tkemp-counter@60020000</code> (compatible <code>"tkemp,counter"</code>) enumerated as <code>/sys/bus/platform/devices/60020000.tkemp-counter</code>, <code>modalias</code> = <code>of:Ntkemp-counterT(null)Ctkemp,counter</code> — the <code>&lt;unit-address&gt;.&lt;node-name&gt;</code> rule in action — unbound, since no matching driver exists yet. Applied and removed with configfs (<a href="ch07-linux-side.html#compile-overlay">ch07</a>).</div>
+
 <h3 id="binding">How the match actually happens (and the loop to run when it doesn't)</h3>
 <p>"The kernel matches on <code>compatible</code>" is the whole story at 30,000 feet. The mechanism, by name:</p>
 <ol>

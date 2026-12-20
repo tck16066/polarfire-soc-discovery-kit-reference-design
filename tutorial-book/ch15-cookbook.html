@@ -594,11 +594,11 @@ dtc -I dtb -O dts counter_overlay.dtbo      # must show your node + reg
 
 # apply (configfs is mounted and enabled on this image — verified):
 mkdir /sys/kernel/config/device-tree/overlays/counter
-cp counter_overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/
-ls /sys/bus/platform/devices/ | grep 60020000   # -> 60020000.counter
+cp counter_overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/dtbo
+ls /sys/bus/platform/devices/ | grep 60020000   # -> 60020000.tkemp-counter
 # remove: rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
-<div class="check"><b>Check:</b> the compile exits 0 (warnings are fine), the round-trip decompile shows your <code>reg</code> and <code>compatible</code>, and after <code>cp</code> the platform device <code>60020000.counter</code> appears. It will <b>not</b> bind until a driver whose <code>of_device_id</code> table lists your <code>compatible</code> string is loaded — the overlay describes hardware; the driver claims it (Ch 12).</div>
-<div class="hyp"><b>Expected, not yet executed:</b> the compile is verified (the <code>.dtbo</code> was produced and decompiled Dec 19); the configfs apply and the resulting platform device have not been run on this board image yet.</div>
+<div class="check"><b>Check:</b> the compile exits 0 (warnings are fine), the round-trip decompile shows your <code>reg</code> and <code>compatible</code>, and after the copy the platform device appears — for this node it is <code>60020000.tkemp-counter</code> (<code>&lt;unit-address&gt;.&lt;node-name&gt;</code>). Copy to the explicit <code>.../counter/dtbo</code> attribute path, not into the directory (that fails with Permission denied). It will <b>not</b> bind until a driver whose <code>of_device_id</code> table lists your <code>compatible</code> string is loaded — the overlay describes hardware; the driver claims it (Ch 12).</div>
+<div class="fact"><b>Verified on the board (Dec 19, 2026):</b> applied and removed live — <code>60020000.tkemp-counter</code> appeared (modalias <code>of:Ntkemp-counterT(null)Ctkemp,counter</code>) with no bound driver; <code>rmdir</code> detached it cleanly. Nothing persists across reboot.</div>
 
 <div class="step"><h2 id="step-test">Step 10 — Test without hardware</h2>
 <p class="goal">Goal: know the protocol logic is right before a 40-minute build.</p></div>

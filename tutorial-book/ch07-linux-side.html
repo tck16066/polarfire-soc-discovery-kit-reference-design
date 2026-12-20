@@ -283,12 +283,16 @@ dtc -@ -O dtb -o counter-overlay.dtbo counter-overlay.dts
 
 # apply (configfs is already mounted on this image — verified)
 mkdir /sys/kernel/config/device-tree/overlays/counter
-cp counter-overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/
+cp counter-overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/dtbo
+# copy to the explicit .../counter/dtbo attribute path. Copying INTO the
+# directory fails ("Permission denied"): configfs only exposes fixed
+# attribute files, not an arbitrary filename. `cat counter-overlay.dtbo >
+# .../counter/dtbo` works the same way.
 
-# the platform device should now appear (DT devices are named &lt;unit-address&gt;.&lt;node-name&gt;)
-ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.counter
+# the platform device appears at once (DT devices are named &lt;unit-address&gt;.&lt;node-name&gt;)
+ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.tkemp-counter
 
-# remove
+# remove (detach: the device disappears; the overlay is not persistent)
 rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
 <p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch12-ip-reality-platform-bus.html#binding">Ch 12, "How the match actually happens"</a>.</p>
 
@@ -343,7 +347,7 @@ Relying on default #size-cells value</code></pre>
 <div class="fact"><b>The prerequisite that is not a warning.</b> A compiled overlay creates a <i>device</i>, not a bound driver. Nothing appears in <code>/sys/bus/platform/devices/</code> until a platform driver whose <code>of_device_id</code> match table lists the same <code>compatible</code> string (<code>"tkemp,counter"</code>) is loaded. Overlay and driver are two halves; the overlay alone only describes hardware.</div>
 <p class="src">Verified Dec 19, 2026: <code>counter_overlay.dts</code> / <code>counter_overlay.dtbo</code> (408&nbsp;B) compiled and round-trip decompiled on the build machine; the warning text and the label isolation matrix are from that run.</p>
 
-<div class="hyp"><b>Expected, not yet executed:</b> the <b>compile</b> step is verified — <code>counter_overlay.dtbo</code> was produced and round-trip decompiled on Dec 19 (<a href="#compile-overlay">"Compiling the overlay"</a>) — but the <b>apply</b> + resulting <code>60020000.counter</code> device has not been run on this board image yet. Treat the <code>ls</code> output above as the test to run, not a result already in hand.</div>
+<div class="fact"><b>Verified on the board (Dec 19, 2026):</b> the whole path was run. <code>counter_overlay.dtbo</code> (408&nbsp;B) compiled and round-tripped (<a href="#compile-overlay">"Compiling the overlay"</a>), then applied through configfs: the live tree gained <code>/fabric-bus@40000000/tkemp-counter@60020000</code> with <code>compatible = "tkemp,counter"</code>, and <code>/sys/bus/platform/devices/</code> gained <code>60020000.tkemp-counter</code> (modalias <code>of:Ntkemp-counterT(null)Ctkemp,counter</code>). It is <b>unbound</b> — no <code>driver</code> symlink — because no platform driver matching <code>"tkemp,counter"</code> exists yet. <code>rmdir</code> detaches cleanly and the device disappears; nothing survives a reboot.</div>
 
 <p class="src">Verified Dec 18, 2026 against: <code>fitImage</code> on the board (FIT parsed; base DTB extracted and decompiled), the live <code>/proc/device-tree</code> and <code>/sys/bus/platform/devices/</code>, p1 (<code>boot.scr</code>, <code>uboot.env</code>), the board's kernel config, and the yocto kernel source on the build machine.</p>
 
