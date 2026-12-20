@@ -376,8 +376,8 @@ Relying on default #size-cells value</code></pre>
 <tr><td>3</td><td>Which slave port / address range for the counter?</td><td><b>Resolved Dec 13</b> — slave 2, <code>0x60020000&ndash;0x60020470</code></td></tr>
 <tr><td>4</td><td>AXI4 vs. AXI4-Lite for the counter?</td><td><b>Resolved Dec 13</b> — full AXI4, burst-capable (<a href="ch09-axi-slave-protocol.html">Ch 9</a>)</td></tr>
 <tr><td>5</td><td>How do AXI write errors propagate to Linux on this platform?</td><td>Open — stage 3 design question</td></tr>
-<tr><td>6</td><td>What are MSS_LSRAM's extra 16 bits (80 vs 64)?</td><td>Open — check IP docs (<a href="ch06-mss-lsram.html">Ch 6</a>)</td></tr>
-<tr><td>7</td><td>Is the MSS-side AHB-Lite path to MSS_LSRAM wired in this design?</td><td>Open — check <code>MSS_WRAPPER.tcl</code></td></tr>
+<tr><td>6</td><td>What are MSS_LSRAM's extra 16 bits (80 vs 64)?</td><td><b>Resolved Dec 19</b> — write-strobe padding: 2 zero bits per byte (8 B × 2 = 16); ECC mode uses the bare AXI width (<a href="ch06-mss-lsram.html">Ch 6</a>, PF_SRAM_AHBL_AXI UG DS50003285B)</td></tr>
+<tr><td>7</td><td>Is the MSS-side AHB-Lite path to MSS_LSRAM wired in this design?</td><td><b>Resolved Dec 19</b> — no: MSS_LSRAM connects only <code>ACLK</code>, <code>ARESETN</code>, <code>AXI4_Slave</code> (<a href="ch06-mss-lsram.html">Ch 6</a>; <code>FIC_0_PERIPHERALS.tcl:241</code>)</td></tr>
 <tr><td>8</td><td>Where does the device tree physically live, and how does a change reach the board?</td><td><b>Resolved Dec 18</b> — inside the <code>fitImage</code> on p1; base DTB verified (five stock fabric children, no counter node); two application routes documented in <a href="#where-dt-lives">"Where the device tree physically lives"</a></td></tr>
 </table>
 

@@ -100,7 +100,10 @@ create_and_configure_core -core_vlnv {Actel:SystemBuilder:<a href="glossary.html
     "USE_NATIVE_INTERFACE:F" \
     "WDEPTH:2048" \
     "WWIDTH:80" }</code></pre>
-<p>Capacity if interpreted as 2048 × 80 bits: <b>20 KiB</b>. Note the internal width is 80 bits while the AXI data width is 64 (highlighted above).</p>
+<p>Capacity if interpreted as 2048 × 80 bits: <b>20 KiB</b>. Note the internal width is 80 bits while the AXI data width is 64 (highlighted above) — the extra 16 bits are <b>padding for byte-write strobes</b>, explained next.</p>
+
+<h3>Why 80 bits for a 64-bit interface — the extra 16 bits</h3>
+<p>The <a href="https://ww1.microchip.com/downloads/aemDocuments/documents/FPGA/swdocs/libero/PF_SRAM_AHBL_AXI_ug_2025.2.pdf">PF_SRAM_AHBL_AXI User Guide</a> (DS50003285B) answers it: <b>"To support write strobes after every byte of data transfer, two bits of zeros are padded."</b> The guide gives the internal RAM width per AXI data width: 32 → 40, 64 → 80, 128 → 160, 256 → 320, 512 → 640 — i.e. <b>2 padding bits per byte</b>, so 64 data bits (8 bytes) + 16 padding bits = 80. In ECC mode the internal width equals the AXI width (no padding). Our design has <code>ECC_OPTIONS:0</code> and <code>AXI4_DWIDTH:64</code>, so <b>80 = 64 data + 16 strobe padding</b> — not metadata, not ECC. Usable capacity is 2048 × 64 bits = <b>16 KiB</b>; 80 bits is the physical RAM word.</p>
 
 <h2>Cross-file link: <a href="glossary.html#mss-lsram">MSS_LSRAM</a> in the larger design</h2>
 <div class="xref">
@@ -117,13 +120,15 @@ create_and_configure_core -core_vlnv {Actel:SystemBuilder:<a href="glossary.html
 </div>
 
 <h2>Open verification items</h2>
-<div class="hyp"><b>Not yet verified from Microchip documentation:</b>
+<div class="hyp"><b>Still open:</b>
 <ul style="margin:.4rem 0">
-<li>What the extra 16 bits (80 vs. 64) are. Tempting to assume ECC, but <code>ECC_OPTIONS:0</code> means ECC is disabled — do not assert ECC or metadata without checking the IP docs.</li>
-<li>Whether the MSS-side (AHB-Lite) path is actually wired up in <i>this</i> reference design's <code>MSS_WRAPPER</code>, or whether only the AXI/FIC0 path is live.</li>
 <li>The exact intended use (boot vs. scratchpad vs. cache-fill).</li>
-</ul>
-Where to confirm: <a href="repo/script_support/components/MSS_WRAPPER.tcl"><code>script_support/components/MSS_WRAPPER.tcl</code></a> — whether it exposes an AHB-Lite or second AXI port looping back to MSS_LSRAM.</div>
+</ul></div>
+<div class="fact"><b>Resolved (Dec 19, 2026):</b>
+<ul style="margin:.4rem 0">
+<li><b>The extra 16 bits are write-strobe padding, not ECC or metadata.</b> The PF_SRAM_AHBL_AXI User Guide (DS50003285B): "To support write strobes after every byte of data transfer, two bits of zeros are padded" — internal width = AXI width + 2 bits per byte (64 → 80). ECC mode uses exactly the AXI width. We have <code>ECC_OPTIONS:0</code>.</li>
+<li><b>The MSS-side AHB-Lite path is not wired in this design.</b> Every connection to <code>MSS_LSRAM</code> in <code>FIC_0_PERIPHERALS.tcl</code> (lines 218, 231, 232, 241) is <code>ACLK</code>, <code>ARESETN</code>, and <code>FIC0_INITIATOR:AXI4mslave1 → MSS_LSRAM:AXI4_Slave</code>; <code>MSS_WRAPPER.tcl</code> carries no AHB-Lite pin and no second path back to MSS_LSRAM. Only the AXI/FIC0 path is live.</li>
+</ul></div>
 
 <h2>Side topic closed: DRAM</h2>
 <p>The user asked whether DRAM could be implemented. Conceptual answer: an FPGA can implement a DRAM <i>controller</i> for external DRAM, but ordinary fabric does not provide DRAM cells (block RAM is SRAM-based). The MSS includes DDR memory-controller functionality; fabric access to system DDR may be possible through appropriate MSS interfaces, but the exact path is unverified. Not the current task.</p>
