@@ -281,6 +281,9 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 # compile (-@ assigns the phandles the overlay machinery expects)
 dtc -@ -O dtb -o counter-overlay.dtbo counter-overlay.dts
 
+# the blob was built on the build machine — get it onto the board first:
+scp counter-overlay.dtbo root@&lt;board&gt;:/tmp/
+
 # apply (configfs is already mounted on this image — verified)
 mkdir /sys/kernel/config/device-tree/overlays/counter
 cp counter-overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/dtbo
@@ -303,7 +306,7 @@ rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
 <pre><code>dtc -@ -I dts -O dtb -o counter_overlay.dtbo counter_overlay.dts</code></pre>
 <table>
 <tr><th>Flag</th><th>Meaning</th></tr>
-<tr><td><code>-@</code></td><td>Emit the <code>__symbols__</code> / phandle tables the overlay machinery needs. Without it the fragment cannot be resolved at apply time.</td></tr>
+<tr><td><code>-@</code></td><td>Emit the <code>__symbols__</code> table (label &rarr; path) and assign phandles. <b>Optional for a <code>target-path</code> fragment</b> — verified Dec 19: dropping it yields a 290&nbsp;B blob with an identical fragment and no <code>__symbols__</code> (the 408&nbsp;B blob with it is +118&nbsp;B). It is also the source of the apply-time leak warning below. You need it only when another overlay or the driver must resolve your node <i>by label</i>.</td></tr>
 <tr><td><code>-I dts</code></td><td>Input is Device Tree Source (the <code>.dts</code> you wrote).</td></tr>
 <tr><td><code>-O dtb</code></td><td>Output is a flattened device tree blob (the <code>.dtbo</code>).</td></tr>
 <tr><td><code>-o &lt;file&gt;</code></td><td>Output file; the final argument is the input file.</td></tr>
@@ -343,6 +346,18 @@ Relying on default #size-cells value</code></pre>
     tkemp_counter = "/fragment@0/__overlay__/tkemp-counter@60020000";
 };</code></pre>
 <p>Note the split the fix created: the <b>node name keeps the hyphen</b> (<code>tkemp-counter@60020000</code>) while the <b>symbol uses the underscore</b> (<code>tkemp_counter</code>) — the label trap made visible in the artifact.</p>
+
+<h4>The apply-time warning: why removing an overlay "leaks"</h4>
+<p>Applying the blob prints this to the kernel log — once per label, at <b>apply</b> time, not at removal:</p>
+<pre><code>OF: overlay: WARNING: memory leak will occur if overlay removed, property: /__symbols__/tkemp_counter</code></pre>
+<p>It is not about your counter node. It is about <code>-@</code>. The chain, read out of <code>drivers/of/overlay.c</code>:</p>
+<ul>
+<li><code>dtc -@</code> emitted a <code>__symbols__</code> node in the blob. Verified Dec 19: without <code>-@</code> the node is simply absent (290&nbsp;B vs 408&nbsp;B, fragment otherwise identical).</li>
+<li>At apply time the kernel treats <code>__symbols__</code> as a fragment whose target is the <b>base tree's</b> <code>/__symbols__</code> node (<code>init_overlay_changeset()</code>: <code>fragment-&gt;target = of_find_node_by_path("/__symbols__")</code>). That node already exists and carries no <code>OF_OVERLAY</code> flag.</li>
+<li><code>add_changeset_property()</code> warns for <i>any</i> property added to a node without that flag: <code>if (!of_node_check_flag(target-&gt;np, OF_OVERLAY)) pr_err("WARNING: memory leak will occur if overlay removed, property: %pOF/%s\n", ...)</code>. Removal is built around detaching the nodes the overlay <i>created</i>; a property grafted onto a node it did not create is the class the kernel flags as leak-prone.</li>
+</ul>
+<div class="fact"><b>On this kernel (6.18.17) nothing actually leaked — verified Dec 19 with a read-only check.</b> After <code>rmdir</code>, <code>/sys/firmware/devicetree/base/__symbols__/</code> no longer contains <code>tkemp_counter</code>: the changeset revert inverts <code>OF_RECONFIG_ADD_PROPERTY</code> to <code>REMOVE_PROPERTY</code> and the property is freed. The warning marks the mutation <i>class</i>, not an observed leak. Scale: one small property per label; a reboot clears everything regardless.</div>
+<p><b>If the warning bothers you:</b> drop <code>-@</code> from the compile. This fragment targets <code>/fabric-bus@40000000</code> by <code>target-path</code> — a string, not a phandle — so it needs no symbol table, and the no-<code>-@</code> blob decompiles to an identical fragment. <i>Expected to apply cleanly; not yet executed on the board.</i></p>
 
 <div class="fact"><b>The prerequisite that is not a warning.</b> A compiled overlay creates a <i>device</i>, not a bound driver. Nothing appears in <code>/sys/bus/platform/devices/</code> until a platform driver whose <code>of_device_id</code> match table lists the same <code>compatible</code> string (<code>"tkemp,counter"</code>) is loaded. Overlay and driver are two halves; the overlay alone only describes hardware.</div>
 <p class="src">Verified Dec 19, 2026: <code>counter_overlay.dts</code> / <code>counter_overlay.dtbo</code> (408&nbsp;B) compiled and round-trip decompiled on the build machine; the warning text and the label isolation matrix are from that run.</p>
