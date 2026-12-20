@@ -580,7 +580,27 @@ devmem2 0x6002000C w     # expect a different value on every read (heartbeat)</c
 <tr><td>Reads a constant, or the wrong constant</td><td>Aliased memory or the wrong slave answered.</td><td>Confirm the address map; verify an out-of-range address does <b>not</b> answer.</td></tr>
 </table>
 <div class="check"><b>Power-cycle rule:</b> if the CPU is wedged, the only recovery is a power cycle (AXI has no timeout). <code>poweroff</code> will not run. Cut the plug only after this point, and never during an SD-card write if you can avoid it.</div>
-<div class="step"><h2 id="step-test">Step 9 — Test without hardware</h2>
+<div class="step"><h2 id="step-dt">Step 9 — Expose it to Linux: the device tree overlay</h2>
+<p class="goal">Goal: make the running kernel aware the device exists, so a driver can bind — without rebuilding the kernel image.</p></div>
+<p>Steps 1&ndash;8 put the hardware on the chip and proved it with <code>devmem2</code>, which pokes physical addresses directly and needs no device tree. The <b>driver</b> path is different: Linux only enumerates a device it finds in the device tree. The counter's slave2 window has no node in the shipped tree (verified Dec 18), so nothing binds until you add one. Two routes exist — a permanent edit of <code>mpfs-disco-kit-fabric.dtsi</code> (rebuild + reflash) or a <b>runtime overlay</b> applied through configfs. The overlay is the learning loop: no rebuild, gone at reboot, removable live.</p>
+<p>The full teaching — the overlay's structure, the label-vs-node-name hyphen trap, why a correct overlay still prints ten <code>dtc</code> warnings, and how to round-trip-verify the blob — is in <a href="ch07-linux-side.html#compile-overlay">Ch 7, "Compiling the overlay"</a>. The recipe, condensed:</p>
+<pre><code># counter_overlay.dts lives on the build machine, not in this repo:
+#   /dts-v1/; /plugin/; fragment@0 targets "/fabric-bus@40000000"
+#   by target-path (that bus has no label/phandle to bind to)
+dtc -@ -I dts -O dtb -o counter_overlay.dtbo counter_overlay.dts
+# expect a wall of reg_format / avoid_default_addr_size warnings —
+# standalone-compile artifacts, not errors. Round-trip to confirm:
+dtc -I dtb -O dts counter_overlay.dtbo      # must show your node + reg
+
+# apply (configfs is mounted and enabled on this image — verified):
+mkdir /sys/kernel/config/device-tree/overlays/counter
+cp counter_overlay.dtbo /sys/kernel/config/device-tree/overlays/counter/
+ls /sys/bus/platform/devices/ | grep 60020000   # -> 60020000.counter
+# remove: rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
+<div class="check"><b>Check:</b> the compile exits 0 (warnings are fine), the round-trip decompile shows your <code>reg</code> and <code>compatible</code>, and after <code>cp</code> the platform device <code>60020000.counter</code> appears. It will <b>not</b> bind until a driver whose <code>of_device_id</code> table lists your <code>compatible</code> string is loaded — the overlay describes hardware; the driver claims it (Ch 12).</div>
+<div class="hyp"><b>Expected, not yet executed:</b> the compile is verified (the <code>.dtbo</code> was produced and decompiled Dec 19); the configfs apply and the resulting platform device have not been run on this board image yet.</div>
+
+<div class="step"><h2 id="step-test">Step 10 — Test without hardware</h2>
 <p class="goal">Goal: know the protocol logic is right before a 40-minute build.</p></div>
 <p>Two testbenches, both plain Verilog and iverilog:</p>
 <table>
@@ -603,7 +623,7 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 <li>Assert on both data <i>and</i> response/last/ID. A test that only checks data will miss protocol bugs.</li>
 <li>Run both benches; a new test that passes on a deliberately broken DUT is not a test.</li>
 </ol>
-<div class="step"><h2 id="step-repeat">Step 10 — The same recipe again: <code>debug_slave.v</code></h2>
+<div class="step"><h2 id="step-repeat">Step 11 — The same recipe again: <code>debug_slave.v</code></h2>
 <p class="goal">Goal: prove the pattern generalises by building a second slave from it — a diagnostic one.</p></div>
 <p>This slave exists to answer one question: <i>is our design on the chip at all?</i> It answers every read with <code>0xCAFEBABE</code>, at a fresh address, and cannot hang the bus. Same five files, same steps — that is the point of the cookbook.</p>
 <p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl/debug_slave.v">debug_slave.v on GitHub</a> (126 lines). Ports are identical to the counter, so they are not repeated here.</p>
@@ -757,6 +777,7 @@ If an address <i>past</i> the block (0x60031000) also answers, you are seeing al
 <table>
 <tr><th>Date</th><th>Commit</th><th>What changed in this chapter</th></tr>
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
+<tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
 </table>
 
 <div class="nav">

@@ -292,7 +292,58 @@ ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.counter
 rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
 <p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch12-ip-reality-platform-bus.html#binding">Ch 12, "How the match actually happens"</a>.</p>
 
-<div class="hyp"><b>Expected, not yet executed:</b> the overlay recipe is designed against a verified-enabled kernel config, but the apply + resulting <code>60020000.counter</code> device has not been run on this board image yet. Treat the <code>ls</code> output above as the test to run, not a result already in hand.</div>
+<h3 id="compile-overlay">Compiling the overlay: the command, the trap, and the warnings</h3>
+<p>The recipe's one-line <code>dtc</code> call deserves its own section, because two things surprise everyone who runs it: a <b>label trap</b> that stops the compile cold, and a <b>warning wall</b> that appears even when everything is correct. Both were hit and resolved on this project on Dec 19, 2026.</p>
+
+<h4>The command, flag by flag</h4>
+<pre><code>dtc -@ -I dts -O dtb -o counter_overlay.dtbo counter_overlay.dts</code></pre>
+<table>
+<tr><th>Flag</th><th>Meaning</th></tr>
+<tr><td><code>-@</code></td><td>Emit the <code>__symbols__</code> / phandle tables the overlay machinery needs. Without it the fragment cannot be resolved at apply time.</td></tr>
+<tr><td><code>-I dts</code></td><td>Input is Device Tree Source (the <code>.dts</code> you wrote).</td></tr>
+<tr><td><code>-O dtb</code></td><td>Output is a flattened device tree blob (the <code>.dtbo</code>).</td></tr>
+<tr><td><code>-o &lt;file&gt;</code></td><td>Output file; the final argument is the input file.</td></tr>
+</table>
+
+<h4>The trap: a label may not contain a hyphen</h4>
+<p>The first compile died with a hard syntax error, not a warning:</p>
+<pre><code>counter_overlay.dts:9.30-31: syntax error
+FATAL ERROR: Unable to parse input tree</code></pre>
+<p>Columns 30&ndash;31 are the colon terminating the label. The node was written <code>tkemp-counter: tkemp-counter@60020000</code>. The instinct is that the label and the node name look identical, so both are fine or both are broken. They are not, and the rule is asymmetric:</p>
+<table>
+<tr><th></th><th>Hyphen allowed?</th><th>Why</th></tr>
+<tr><td><b>Node name</b> <code>tkemp-counter@60020000</code></td><td><b>Yes</b></td><td>A node name is <code>base-name@unit-address</code>; the name slot is permissive. Every stock node uses it (<code>dma-controller@...</code>, <code>serial@...</code>).</td></tr>
+<tr><td><b>Label</b> <code>tkemp-counter:</code></td><td><b>No</b></td><td>A label exists so other nodes can write <code>&amp;tkemp-counter</code>. That reference must be a legal identifier, and identifiers have no hyphens — so the parser rejects the colon.</td></tr>
+</table>
+<div class="fact"><b>Isolated, not guessed (verified Dec 19).</b> Five controlled variants on <code>/tmp</code> copies pinned it down. Deleting the label &rarr; compiles. A different label on a different node &rarr; compiles. <b>The hyphen label on a <i>renamed</i> node still fails</b> — so it is not "label must differ from node name." A hyphen-free label on the <i>same</i> hyphenated node name &rarr; compiles. The one fatal token is the hyphen in the <b>label</b>. Fix: <code>tkemp_counter:</code> (underscore); node name untouched.</div>
+<p>Labels vanish at compile time (they become phandles and never appear in the running tree), so this is only catchable by reading the source or compiling. The node name's hyphen is harmless; the label's hyphen is fatal.</p>
+
+<h4>The warning wall: why a correct overlay still warns</h4>
+<p>After the label fix the compile succeeds, but <code>dtc</code> prints ten warning lines. None are errors and the blob is correct. They are an artifact of compiling the overlay <b>standalone</b>, with no base tree present:</p>
+<pre><code>reg: property has invalid length (16 bytes) (#address-cells == 2, #size-cells == 1)
+... plus "Failed prerequisite" cascade lines ...
+Relying on default #address-cells value
+Relying on default #size-cells value</code></pre>
+<p>The ten lines are <b>two root causes plus cascade</b>, not ten problems:</p>
+<ul>
+<li><b><code>reg_format</code></b> — an overlay compiled alone has no parent node, so <code>dtc</code> never reads <code>fabric-bus@40000000</code>'s <code>#address-cells = &lt;2&gt;</code> / <code>#size-cells = &lt;2&gt;</code>. It falls back to the spec defaults (<code>#size-cells=1</code>). With <code>#size-cells=1</code> it expects a 3-cell <code>reg</code>; yours is 4 cells (16 bytes), so it calls the length invalid. The five <code>Failed prerequisite 'reg_format'</code> lines (<code>pci_device_reg</code>, <code>simple_bus_reg</code>, <code>i2c_bus_reg</code>, ...) are <code>dtc</code> re-running the same already-failed check per bus type — not new findings.</li>
+<li><b><code>avoid_default_addr_size</code></b> — <code>dtc</code> admits it is guessing <code>#address-cells</code>/<code>#size-cells</code> (two lines); two more cascade off that guess.</li>
+</ul>
+<div class="fact"><b>The warning is the messenger, not the defect.</b> The real bus is <code>#address-cells=&lt;2&gt;</code>, <code>#size-cells=&lt;2&gt;</code>, so <code>reg = &lt;0x0 0x60020000 0x0 0x470&gt;</code> (4 cells) is exactly right. At apply time the kernel reads <code>reg</code> against the <i>real</i> parent's cell counts, not <code>dtc</code>'s guess. Standalone compilation is the normal way to build a runtime overlay; these warnings are its expected, harmless output. Do <b>not</b> shrink the <code>reg</code> to satisfy <code>dtc</code>'s guess — that would break the real tree.</div>
+
+<h4>Prove it: round-trip the blob</h4>
+<p>The check that the warning wall corrupted nothing — decompile the <code>.dtbo</code> back to source and compare with what you wrote:</p>
+<pre><code>dtc -I dtb -O dts counter_overlay.dtbo</code></pre>
+<p>The fragment comes back intact — <code>target-path</code>, the node, the 4-cell <code>reg</code>, <code>status = "okay"</code> — plus two things <code>dtc</code> added: <code>phandle = &lt;0x01&gt;</code> on the node (from <code>-@</code>) and a <code>__symbols__</code> table mapping the label to its path:</p>
+<pre><code>__symbols__ {
+    tkemp_counter = "/fragment@0/__overlay__/tkemp-counter@60020000";
+};</code></pre>
+<p>Note the split the fix created: the <b>node name keeps the hyphen</b> (<code>tkemp-counter@60020000</code>) while the <b>symbol uses the underscore</b> (<code>tkemp_counter</code>) — the label trap made visible in the artifact.</p>
+
+<div class="fact"><b>The prerequisite that is not a warning.</b> A compiled overlay creates a <i>device</i>, not a bound driver. Nothing appears in <code>/sys/bus/platform/devices/</code> until a platform driver whose <code>of_device_id</code> match table lists the same <code>compatible</code> string (<code>"tkemp,counter"</code>) is loaded. Overlay and driver are two halves; the overlay alone only describes hardware.</div>
+<p class="src">Verified Dec 19, 2026: <code>counter_overlay.dts</code> / <code>counter_overlay.dtbo</code> (408&nbsp;B) compiled and round-trip decompiled on the build machine; the warning text and the label isolation matrix are from that run.</p>
+
+<div class="hyp"><b>Expected, not yet executed:</b> the <b>compile</b> step is verified — <code>counter_overlay.dtbo</code> was produced and round-trip decompiled on Dec 19 (<a href="#compile-overlay">"Compiling the overlay"</a>) — but the <b>apply</b> + resulting <code>60020000.counter</code> device has not been run on this board image yet. Treat the <code>ls</code> output above as the test to run, not a result already in hand.</div>
 
 <p class="src">Verified Dec 18, 2026 against: <code>fitImage</code> on the board (FIT parsed; base DTB extracted and decompiled), the live <code>/proc/device-tree</code> and <code>/sys/bus/platform/devices/</code>, p1 (<code>boot.scr</code>, <code>uboot.env</code>), the board's kernel config, and the yocto kernel source on the build machine.</p>
 

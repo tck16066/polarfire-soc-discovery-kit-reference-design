@@ -559,6 +559,16 @@ dl{margin:0}
 <div class="see-also">See also: <a href="#device-tree-overlay">device tree overlay</a>, <a href="ch07-linux-side.html#where-dt-lives">Chapter 7</a></div>
 </div>
 
+<div class="term" id="dt-label">
+<h3>Device tree label vs node name</h3>
+<dl>
+<dt>What it is</dt><dd>A <b>label</b> is the optional <code>name:</code> token written immediately before a node (<code>fpgadma: dma-controller@60010000</code>). It is a source-only handle: other nodes reference it as <code>&amp;fpgadma</code>, and at compile time it becomes a numeric <a href="#phandle">phandle</a>. It never appears in the running tree. A <b>node name</b> is the <code>base-name@unit-address</code> part (<code>dma-controller@60010000</code>); that is what survives compilation and what an overlay targets by path.</dd>
+<dt>The hyphen rule</dt><dd>The two have different vocabularies. A <b>node name may contain hyphens</b> (<code>dma-controller@...</code>, <code>tkemp-counter@60020000</code>) — the name slot is permissive. A <b>label may not</b>: it must be a legal identifier because it is used as <code>&amp;label</code>, and identifiers have no hyphens. Writing <code>tkemp-counter:</code> as a label is a hard syntax error at the colon, while the identical hyphen in the node name is fine. Use an underscore in the label (<code>tkemp_counter:</code>).</dd>
+<dt>Why it bites</dt><dd>Labels vanish at compile time, so the error is invisible until you compile — and it is a parse error, not a warning. Isolate it by compiling; the fix is in the label, never the node name. See <a href="ch07-linux-side.html#compile-overlay">Ch 7, "Compiling the overlay"</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#phandle">phandle</a>, <a href="#device-tree-overlay">device tree overlay</a>, <a href="ch07-linux-side.html#compile-overlay">Chapter 7</a></div>
+</div>
+
 <div class="term" id="phandle">
 <h3>phandle ("pointer handle")</h3>
 <dl>
