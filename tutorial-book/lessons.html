@@ -54,6 +54,8 @@
 
 <p><b>18. The device tree ships inside the kernel image container, not beside it.</b> There is no loose <code>.dtb</code> on the boot partition — the base tree is the <code>fdt</code> payload of <code>fitImage</code>, and the source tree can disagree with the shipped blob (it did: <code>disabled</code> in the .dtsi, <code>okay</code> in the image that boots). Extract and decompile the blob before planning any DT edit. &rarr; <a href="ch07-linux-side.html#where-dt-lives">Ch 7</a></p>
 
+<p><b>19. A label may not contain a hyphen — and the warning wall is not the error.</b> <code>tkemp-counter:</code> as a device-tree label is a hard syntax error at the colon (a label must be a legal <code>&amp;reference</code> identifier); the identical hyphen in the node name <code>tkemp-counter@60020000</code> is fine. Separately, an overlay compiled standalone prints ten <code>reg_format</code>/<code>avoid_default_addr_size</code> warnings that are false alarms: dtc cannot see the parent bus's <code>&lt;2&gt;/&lt;2&gt;</code> cell counts, so it guesses <code>#size-cells=1</code> — do <b>not</b> shrink <code>reg</code> to please it. Round-trip the <code>.dtbo</code> to confirm the blob is right. &rarr; <a href="ch07-linux-side.html#compile-overlay">Ch 7, compiling the overlay</a></p>
+
 <div class="fact"><b>The one-sentence version:</b> most of the time was not spent on things that were hard to understand — it was spent on things that were easy to believe. Change the instrument before you try harder.</div>
 
 <div class="nav">
