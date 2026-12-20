@@ -463,6 +463,17 @@ dl{margin:0}
 <div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5</a>, <a href="ch11-smartdesign-to-bitstream.html#address-model">Chapter 11</a></div>
 </div>
 
+<div class="term" id="aperture">
+<h3>Address aperture</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The span of addresses the crossbar routes to a slave port &mdash; its <code>START_ADDR</code>&ndash;<code>END_ADDR</code> window. For the counter, slave2 decodes <code>0x60020000&ndash;0x60020470</code>, so its aperture is <code>0x470</code> bytes. Distinct from the device's <i>register footprint</i>: the ~<code>0x10</code> bytes of actual registers it implements.</dd>
+<dt>Why it matters</dt>
+<dd>The device tree <code>reg</code> property must match the aperture, because <code>reg</code> is what <code>ioremap()</code> maps into kernel address space. Declaring less strands part of the routed window and under-describes the hardware; declaring more claims address space the crossbar does not route to the device. Declaring exactly the aperture matches the decoder one-for-one.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5, "Why the window is 0x470"</a>, <a href="#identity-map">Identity mapping</a></div>
+</div>
+
 <div class="term" id="snvm">
 <h3>sNVM — serial Non-Volatile Memory</h3>
 <dl>

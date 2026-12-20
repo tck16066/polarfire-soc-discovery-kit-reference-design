@@ -107,6 +107,8 @@ tr.free td{background:#f0f7ff!important}
 <p><b>How to read this:</b> the interconnect's parameter file (<a href="repo/script_support/components/FIC0_INITIATOR.tcl"><code>FIC0_INITIATOR.tcl</code></a>) assigns address ranges to slave port numbers. The subsystem file (<a href="repo/script_support/components/FIC_0_PERIPHERALS.tcl"><code>FIC_0_PERIPHERALS.tcl</code></a>) wires those slave port numbers to actual components. A slave port with an address range but no <code>sd_connect_pins</code> entry is configured but unconnected — spare capacity.</p>
 </div>
 
+<div class="fact"><b>SLAVE(N) is a port index, not an address.</b> The N in <code>SLAVE2_START_ADDR</code> names which physical slave interface on the crossbar &mdash; a wire number, like an array index into the crossbar's slave ports. The address window (<code>START_ADDR</code>/<code>END_ADDR</code>) is a separate property of that port: it decides which addresses the port answers. Two independent knobs. That is exactly why a port can already own an address before anything is wired to it &mdash; and why "slave2" pointed at <code>0x60020000</code> long before the counter existed. Confusing the port number with the address is the single most common way to misread this chapter.</div>
+
 <h2>The full 32-slave address map</h2>
 <table>
 <tr><th>Slave</th><th>Start</th><th>End</th><th>Size</th><th>Data width</th><th>Status</th></tr>
@@ -174,7 +176,7 @@ tr.free td{background:#f0f7ff!important}
 <li><b>Device tree (Linux):</b> You add a node to the device tree describing that address range, e.g.:
 <pre><code>counter@60020000 {
     compatible = "mycompany,counter";
-    reg = &lt;0x60020000 0x1000&gt;;  /* address, size */
+    reg = &lt;0x60020000 0x470&gt;;  /* address, size = the routed aperture */
 };</code></pre>
 </li>
 <li><b>Driver (Linux):</b> Your platform driver's probe function calls <code>ioremap()</code> to map that physical address into kernel virtual address space:
@@ -188,6 +190,23 @@ tr.free td{background:#f0f7ff!important}
 </ol>
 
 <div class="fact"><b>The critical link:</b> the hardware map (FIC0 address ranges) and the software map (device tree <code>reg</code> properties) <b>must agree</b>. If the hardware assigns <code>0x60021000</code> but the device tree says <code>0x60022000</code>, your driver's <code>ioremap()</code> will map the wrong physical address and you'll read garbage or fault.</div>
+
+<h2>Why the window is 0x470, not the register count</h2>
+<p>The counter implements a handful of registers &mdash; counter, heartbeat, status &mdash; spanning roughly <code>0x00</code> to <code>0x0C</code>, about <code>0x10</code> bytes. So why is the device's address window <code>0x470</code> bytes wide?</p>
+<p>Because the window is not the registers. It is the <a href="glossary.html#aperture"><b>aperture</b></a>: the span of addresses the crossbar routes to that slave port. The crossbar decodes <code>0x60020000&ndash;0x60020470</code> onto slave2, so that entire window is the device's address footprint from the bus's point of view &mdash; even though the registers inside occupy only the first ~16 bytes.</p>
+<table>
+<tr><th></th><th>What it is</th><th>Counter's value</th></tr>
+<tr><td>Register footprint</td><td>Bytes of actual registers implemented</td><td>~<code>0x10</code></td></tr>
+<tr><td><b>Address aperture</b></td><td>Span the crossbar routes to the slave port</td><td><code>0x470</code></td></tr>
+</table>
+<p>The kernel's <code>reg</code> property must match the aperture, because <code>reg</code> is what <code>ioremap()</code> maps into kernel address space. Declaring <b>less</b> than the aperture leaves part of the routed window unreachable and under-describes the hardware. Declaring <b>more</b> claims address space the crossbar does not route to this device. Declaring <b>exactly</b> <code>0x470</code> matches the decoder one-for-one &mdash; the truthful, conservative choice.</p>
+
+<div class="fact"><b>Who added slave2, and when.</b> Three separate acts, three separate owners. The <i>address window</i> <code>0x60020000&ndash;0x60020470</code> was already laid out by Microchip in the base reference design &mdash; it shipped with <code>NUM_SLAVES:2</code>, so port&nbsp;2 existed but sat dormant. <i>Enabling the port</i> (raising <code>NUM_SLAVES</code>) and <i>wiring the counter</i> to <code>AXI4mslave2</code> were ours. We did not choose <code>0x60020000</code>; we inherited Microchip's reserved slot and plugged the counter into it. (Only slave3's window was genuinely re-pointed by us &mdash; see the table above.)</div>
+
+<h2>Adding another slave: ports are integers, not fractions</h2>
+<p>A natural question: can you carve slave2 in half &mdash; a "SLAVE_2.5" &mdash; to fit a second device in the same slot? No. Slave ports are <b>integer indices</b> (<code>slave0</code>, <code>slave1</code>, <code>slave2</code>, &hellip;), not address subdivisions. There is no fractional port; a new device gets the next <i>integer</i> port (<code>slave4</code>&hellip;), not a slice of an existing one.</p>
+<p>You also don't need to shrink slave2 to make room. Its 64&nbsp;KiB <i>slot</i> runs to <code>0x6002ffff</code>, so everything from <code>0x60020471</code> up is already free &mdash; a new window can live there with no overlap. The real constraint is <b>slave ports, not address space</b>: this crossbar exposes a bounded number of ports (you've used 4), while the address window is enormous.</p>
+<p>So if you ever need <i>many</i> tiny peripherals &mdash; say 100 one-register devices &mdash; don't give each one an AXI port. Put a <b>sub-decoder</b> behind a single slave port (one port, many small devices inside it), or use <b>APB</b> for tiny register blocks. One AXI port per peripheral does not scale; the address space was never the bottleneck.</p>
 
 <h2>Resolved since (Dec 13) &mdash; and what remains</h2>
 <ul>

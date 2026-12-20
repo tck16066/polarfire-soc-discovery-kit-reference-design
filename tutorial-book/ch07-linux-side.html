@@ -168,6 +168,84 @@ dtc -I dtb -O dts base.dtb | less</code></pre>
 <li>The labeled children carry phandles (0x3e&ndash;0x42); <code>fabric-bus@40000000</code> itself has <b>no label and no phandle</b> — which decides how an overlay must target it (below).</li>
 </ul>
 
+<h3>The source and the running tree, side by side (verified Dec 19)</h3>
+<p>The dtsi block is not an abstraction — it compiles into the exact tree the running kernel reads. The same <code>fabric-bus@40000000</code> from both ends. The source (<code>mpfs-disco-kit-fabric.dtsi</code>):</p>
+<pre><code>fabric-bus@40000000 {
+    compatible = "simple-bus";
+    #address-cells = &lt;2&gt;;
+    #size-cells = &lt;2&gt;;
+    ranges = &lt;0x0 0x40000000 0x0 0x40000000 0x0 0x20000000&gt;, /* FIC3-FAB */
+         &lt;0x0 0x60000000 0x0 0x60000000 0x0 0x20000000&gt;, /* FIC0, LO */
+         &lt;0x0 0xe0000000 0x0 0xe0000000 0x0 0x20000000&gt;, /* FIC1, LO */
+         &lt;0x20 0x0 0x20 0x0 0x10 0x0&gt;, /* FIC0,HI */
+         &lt;0x30 0x0 0x30 0x0 0x10 0x0&gt;; /* FIC1,HI */
+
+    core_pwm0: pwm@40000000 {
+        compatible = "microchip,corepwm-rtl-v4";
+        reg = &lt;0x0 0x40000000 0x0 0xF0&gt;;
+        microchip,sync-update-mask = /bits/ 32 &lt;0&gt;;
+        #pwm-cells = &lt;3&gt;;
+        clocks = &lt;&amp;ccc_sw CLK_CCC_PLL0_OUT3&gt;;
+        status = "disabled";
+    };
+
+    coreuart0: serial@40000300 {
+        compatible = "microchip,coreuart-rtl-v5";
+        reg = &lt;0x0 0x40000300 0x0 0x100&gt;;
+        interrupt-parent = &lt;&amp;plic&gt;;
+        interrupts = &lt;129&gt;;
+        clocks = &lt;&amp;ccc_sw CLK_CCC_PLL0_OUT3&gt;;
+        status = "disabled";
+    };
+
+    fpgadma: dma-controller@60010000 {
+        compatible = "microchip,mpfs-fpga-dma";
+        reg = &lt;0x0 0x60010000 0x0 0x1000&gt;;
+        interrupt-parent = &lt;&amp;plic&gt;;
+        interrupts = &lt;120&gt;;
+        #dma-cells = &lt;1&gt;;
+        status = "disabled";
+    };
+
+    fpgalsram: uio@60000000 {
+        compatible = "generic-uio";
+        linux,uio-name = "fpga_lsram";
+        reg = &lt;0x0 0x60000000 0x0 0x1000&gt;;
+        status = "disabled";
+    };
+
+    i2c2: i2c@40000200 {
+        compatible = "microchip,corei2c-rtl-v7";
+        reg = &lt;0x0 0x40000200 0x0 0x100&gt;;
+        #address-cells = &lt;1&gt;;
+        #size-cells = &lt;0&gt;;
+        clocks = &lt;&amp;ccc_sw CLK_CCC_PLL0_OUT3&gt;;
+        interrupt-parent = &lt;&amp;plic&gt;;
+        interrupts = &lt;122&gt;;
+        clock-frequency = &lt;100000&gt;;
+        status = "disabled";
+    };
+};</code></pre>
+<p>And the running tree, straight off the board:</p>
+<pre><code>root@mpfs-disco-kit:/sys/firmware/devicetree/base/fabric-bus@40000000# ls
+'#address-cells'  '#size-cells'  compatible  dma-controller@60010000  i2c@40000200  name  pwm@40000000  ranges  serial@40000300  uio@60000000</code></pre>
+<p>Every device entry in that <code>ls</code> is one of the five children of the dtsi block, named identically (<code>ls</code> sorts alphabetically, not in source order):</p>
+<table>
+<tr><th><code>ls</code> entry</th><th>dtsi source node</th></tr>
+<tr><td><code>dma-controller@60010000</code></td><td><code>fpgadma: dma-controller@60010000</code></td></tr>
+<tr><td><code>i2c@40000200</code></td><td><code>i2c2: i2c@40000200</code></td></tr>
+<tr><td><code>pwm@40000000</code></td><td><code>core_pwm0: pwm@40000000</code></td></tr>
+<tr><td><code>serial@40000300</code></td><td><code>coreuart0: serial@40000300</code></td></tr>
+<tr><td><code>uio@60000000</code></td><td><code>fpgalsram: uio@60000000</code></td></tr>
+</table>
+<p>What survives compilation and what doesn't:</p>
+<ul>
+<li><b>The node name survives verbatim</b> — base name + <code>@unit-address</code>. That is why the <code>ls</code> lines up with the source, and why an overlay can name its target by path.</li>
+<li><b>The labels do not appear in the running tree.</b> <code>core_pwm0:</code>, <code>fpgadma:</code> etc. are source-only handles; at compile time each becomes a numeric <a href="glossary.html#phandle">phandle</a>.</li>
+<li><b>The non-<code>@</code> entries are the bus's own properties, not children.</b> <code>#address-cells</code>, <code>#size-cells</code>, <code>compatible</code>, <code>ranges</code>, <code>name</code> belong to <code>fabric-bus@40000000</code> itself; <code>ls</code> lists a node's properties and its children together.</li>
+</ul>
+<p>This is also the concrete confirmation behind the overlay target: the path an overlay's <code>target-path</code> must name is <code>/fabric-bus@40000000</code> — the node exists, at the root of the tree, spelled exactly like that (recipe below).</p>
+
 <h3>Where you would edit it, permanently</h3>
 <p>The source of the shipped DTB, on the build machine (yocto kernel tree, verified Dec 18):</p>
 <pre><code>arch/riscv/boot/dts/microchip/mpfs-disco-kit.dts          # line 7:  #include "mpfs-disco-kit-fabric.dtsi"
