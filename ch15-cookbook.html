@@ -787,9 +787,9 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
 </table>
 
 <h3>11.2 Add the overlay recipe append</h3>
-<p>Microchip provides a recipe called <code>dt-overlay-mchp_git.bb</code> that builds device tree overlays and deploys them to <code>/boot/overlays/</code>. However, it's not enabled for the Discovery Kit by default — only the Icicle Kit and Video Kit. Create a <code>.bbappend</code> in your layer to enable it for <code>mpfs-disco-kit</code> without modifying vendor files:</p>
+<p>Microchip provides a recipe called <code>dt-overlay-mchp_git.bb</code> that builds device tree overlays and deploys them to <code>/boot/overlays/</code>. However, it's not enabled for the Discovery Kit by default — only the Icicle Kit and Video Kit. Create a <code>.bbappend</code> in your layer to enable it for <code>mpfs-disco-kit</code> without modifying vendor files.</p>
 
-<p><b>The overlay source lives in the Yocto layer</b> — this is the single source of truth. Create it directly in the layer's <code>files/</code> directory:</p>
+<p><b>The overlay source lives in the layer — one copy, this is home.</b> Create it here, version-control it here, edit it here:</p>
 
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-bsp/dt-overlay-mchp/files</pre></td><td class="note">Create the directory structure.</td></tr>
@@ -809,7 +809,7 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
         };
     };
 };
-EOF</pre></td><td class="note">Create the overlay source directly in the layer. This is the single source of truth — the repo doesn't need its own copy.</td></tr>
+EOF</pre></td><td class="note">The overlay source. This is the single copy — the layer is home. Delete any other copy (e.g. <code>linux/counter_overlay.dts</code> in the repo).</td></tr>
 <tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-bsp/dt-overlay-mchp/dt-overlay-mchp_git.bbappend &lt;&lt;'EOF'
 # Add mpfs-disco-kit support to dt-overlay-mchp
 # All modifications in this layer — vendor meta-mchp stays pristine
