@@ -797,10 +797,11 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
 KERNCONF:append = " CONFIG_OF_OVERLAY=y"
 KERNCONF:append = " CONFIG_OF_CONFIGFS=y"
 
-# Copy the overlay source to WORKDIR and compile it
+# Compile the device tree overlay
+# Note: THISDIR resolves to the base recipe dir, so we use absolute path to our layer
 do_compile:append() {
-    if [ -f "${THISDIR}/files/counter_overlay.dts" ]; then
-        cp "${THISDIR}/files/counter_overlay.dts" "${WORKDIR}/"
+    if [ -f "/home/tckemp/fpga/yocto/workspace/meta-tkemp/recipes-kernel/linux/files/counter_overlay.dts" ]; then
+        cp "/home/tckemp/fpga/yocto/workspace/meta-tkemp/recipes-kernel/linux/files/counter_overlay.dts" "${WORKDIR}/"
         ${STAGING_BINDIR_NATIVE}/dtc -@ -I dts -O dtb \
             -o "${WORKDIR}/counter_overlay.dtbo" \
             "${WORKDIR}/counter_overlay.dts"
@@ -813,7 +814,7 @@ do_deploy:append() {
         install -m 0644 "${WORKDIR}/counter_overlay.dtbo" "${DEPLOYDIR}/"
     fi
 }
-EOF</pre></td><td class="note">Recipe append that compiles the overlay during <code>do_compile</code> and deploys it during <code>do_deploy</code>. The filename must match the vendor's recipe name (<code>linux-mchp</code>, not <code>linux-microchip</code>).</td></tr>
+EOF</pre></td><td class="note">Recipe append that compiles the overlay during <code>do_compile</code> and deploys it during <code>do_deploy</code>. <b>Gotcha:</b> <code>${THISDIR}</code> in a <code>.bbappend</code> resolves to the <i>base recipe's</i> directory (the vendor's layer), not your layer's directory — so you must use absolute paths to reference files in your own layer.</td></tr>
 </table>
 
 <h3>11.3 Set up the build environment</h3>
