@@ -804,13 +804,18 @@ do_deploy:append() {
 EOF</pre></td><td class="note">Recipe append that enables overlay support and deploys the compiled overlay.</td></tr>
 </table>
 
-<h3>11.3 Register the layer</h3>
+<h3>11.3 Set up the build environment</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Source the build environment. This sets up PATH so bitbake commands are available.</td></tr>
+</table>
+
+<h3>11.4 Register the layer</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>bitbake-layers add-layer ../meta-tkemp</pre></td><td class="note">Add your layer to <code>build/conf/bblayers.conf</code>.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>cat build/conf/bblayers.conf | grep meta-tkemp</pre></td><td class="note">Verify the layer was added.</td></tr>
 </table>
 
-<h3>11.4 Rebuild the image</h3>
+<h3>11.5 Rebuild the image</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Set up the build environment.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>bitbake mchp-base-image</pre></td><td class="note">Rebuild the image with your layer integrated.</td></tr>
@@ -841,7 +846,7 @@ The node is now permanent — it survives reboots without configfs.</div>
 <tr><th>Date</th><th>Commit</th><th>What changed in this chapter</th></tr>
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
 <tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
-<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, kernel recipe append, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system.</td></tr>
+<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, kernel recipe append, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup (11.3) must come before <code>bitbake-layers</code> (11.4).</td></tr>
 </table>
 
 <div class="nav">
