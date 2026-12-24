@@ -862,27 +862,108 @@ The <code>.dtbo</code> is deployed to the <code>overlays/</code> directory of th
 
 <div class="fact"><b>Why this matters:</b> vendor layers stay pristine. When Microchip updates their BSP, you pull the new <code>meta-mchp</code> and your layer continues to work — no merge conflicts, no lost customizations. And the layer is a repository of its own: version-controlled, shareable, independent of the vendor workspace.</div>
 
-<h2 id="fit-image">Step 12 — Verify the overlay deployment</h2>
-<p class="goal">Goal: confirm the overlay was built and deployed by the Yocto build.</p>
+<h2 id="fit-image">Step 12 — Apply the overlay at boot: rootfs + configfs + systemd</h2>
+<p class="goal">Goal: every boot, the kernel's live device tree gets the counter node — without typing anything at the console.</p>
 
-<p>Step 11 enabled Microchip's <code>dt-overlay-mchp</code> recipe for the Discovery Kit and added your overlay. This step verifies the overlay was built and deployed.</p>
+<p>Step 11 built the overlay: <code>counter_overlay.dtbo</code> sits in the deploy tree (<code>build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/</code>). That is a build-machine output — the board never sees the deploy tree. Two pieces are missing:</p>
+<ol>
+<li>the <code>.dtbo</code> must be <b>in the image</b> (on the root filesystem);</li>
+<li>something on the board must <b>apply it after every boot</b>.</li>
+</ol>
 
-<p>The theory is in <a href="ch07-linux-side.html#fit-images">Ch 7, "How overlays get loaded at boot: FIT images"</a>.</p>
+<p>Applying at runtime is the kernel's configfs interface: <code>CONFIG_OF_OVERLAY=y</code> and <code>CONFIG_OF_CONFIGFS=y</code> (verified on the board), and systemd mounts configfs at <code>/sys/kernel/config</code> via its <code>sys-kernel-config.mount</code> unit, so <code>/sys/kernel/config/device-tree/overlays/</code> exists every boot. In Step 9 you wrote the overlay into that directory by hand; here a <b>systemd service</b> runs the same write at every boot. The theory is in <a href="ch07-linux-side.html#fit-images">Ch 7, "How an overlay reaches the kernel: the three routes"</a>.</p>
 
-<h3>12.1 Examine the deployed overlay</h3>
+<h3>12.1 Add the service and its recipe</h3>
+<p>Create a small recipe in your layer. It ships two things: the <code>.dtbo</code> (copied from the Step 11 deploy output) and a systemd unit.</p>
+
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>ls -lh build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/</pre></td><td class="note">List the deployed overlays. Should show <code>counter_overlay.dtbo</code>.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>file build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/counter_overlay.dtbo</pre></td><td class="note">Verify it's a device tree blob.</td></tr>
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/src/meta-tkemp</pre></td><td class="note">Your layer repository.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>mkdir -p recipes-bsp/counter-overlay/files</pre></td><td class="note">Recipe directory: <code>counter-overlay.bb</code> + its <code>files/</code>.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>cat &gt; recipes-bsp/counter-overlay/files/counter-overlay.service &lt;&lt;'EOF'
+[Unit]
+Description=Apply the counter device-tree overlay via configfs
+RequiresMountsFor=/sys/kernel/config
+After=sys-kernel-config.mount
+ConditionPathExists=!/sys/kernel/config/device-tree/overlays/counter
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /sys/kernel/config/device-tree/overlays/counter &amp;&amp; cat /boot/overlays/counter_overlay.dtbo &gt; /sys/kernel/config/device-tree/overlays/counter/dtbo'
+
+[Install]
+WantedBy=multi-user.target
+EOF</pre></td><td class="note">The systemd unit. <code>RequiresMountsFor=/sys/kernel/config</code> + <code>After=sys-kernel-config.mount</code> guarantee configfs is mounted first; <code>ConditionPathExists=!</code> skips the unit if the overlay directory already exists; <code>Type=oneshot</code> is the two configfs commands; <code>WantedBy=multi-user.target</code> is what "enabled" means.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>cat &gt; recipes-bsp/counter-overlay/counter-overlay.bb &lt;&lt;'EOF'
+SUMMARY = "Ship the counter device-tree overlay in the rootfs and apply it at boot"
+DESCRIPTION = "Installs /boot/overlays/counter_overlay.dtbo and a systemd unit that applies it via configfs at boot"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+SRC_URI = "file://counter-overlay.service"
+
+S = "${WORKDIR}"
+
+inherit systemd
+
+SYSTEMD_SERVICE:${PN} = "counter-overlay.service"
+SYSTEMD_AUTO_ENABLE = "enable"
+
+# ensure the overlay built by dt-overlay-mchp is deployed before we copy it
+do_install[depends] += "dt-overlay-mchp:do_deploy"
+
+do_install() {
+    install -d ${D}/boot/overlays
+    install -m 0644 ${DEPLOY_DIR_IMAGE}/overlays/counter_overlay.dtbo ${D}/boot/overlays/counter_overlay.dtbo
+
+    install -d ${D}${systemd_system_unitdir}
+    install -m 0644 ${WORKDIR}/counter-overlay.service ${D}${systemd_system_unitdir}/
+}
+
+FILES:${PN} += "/boot/overlays/counter_overlay.dtbo"
+EOF</pre></td><td class="note">The recipe. <code>inherit systemd</code> tells the build this package carries a unit and must enable it; <code>SYSTEMD_SERVICE:${PN}</code> names the unit. <code>do_install[depends] += "dt-overlay-mchp:do_deploy"</code> makes the Step 11 deploy run first, and the install copies <code>${DEPLOY_DIR_IMAGE}/overlays/counter_overlay.dtbo</code> into the rootfs at <code>/boot/overlays/</code>.</td></tr>
 </table>
 
-<p>The overlay is deployed as a standalone <code>.dtbo</code> in the deploy tree's <code>overlays/</code> directory (verified Dec 24, 2026 — Step 11.5).</p>
+<h3>12.2 Add the package to the image</h3>
+<p>The image recipe is <code>mchp-base-image.bb</code> (in the vendor <code>meta-mchp-common</code>). Append to it from your layer:</p>
 
-<div class="check"><b>Check (build side, verified Dec 24, 2026):</b> <code>build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/counter_overlay.dtbo</code> exists.
-<b>Not yet executed — boot side:</b> flash the image, boot the board, look for the node:
-<pre><code>ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>mkdir -p ~/fpga/src/meta-tkemp/recipes-mchp/images</pre></td><td class="note">Directory matching the vendor recipe's path.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cat &gt; ~/fpga/src/meta-tkemp/recipes-mchp/images/mchp-base-image.bbappend &lt;&lt;'EOF'
+IMAGE_INSTALL:append = " counter-overlay"
+EOF</pre></td><td class="note">Install the package into the image. The bbappend file name must match the recipe it appends to (<code>mchp-base-image.bb</code>).</td></tr>
+</table>
+
+<div class="hyp"><b>Why not just add Microchip's <code>dt-overlay-mchp</code> package?</b> The Discovery Kit machine config removes it: <code>mpfs-disco-kit.conf</code> has <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code>. Verified with <code>bitbake -e mchp-base-image</code>: a <code>:remove</code> wins over any <code>:append</code> — <code>IMAGE_INSTALL</code> stays without it. So the overlay ships in our own package.</div>
+
+<h3>12.3 Rebuild and verify the image contents</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/yocto/workspace/build</pre></td><td class="note">The build directory.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>. ../openembedded-core/oe-init-build-env .</pre></td><td class="note">Build environment.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>bitbake counter-overlay</pre></td><td class="note">Build the new recipe.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>bitbake mchp-base-image</pre></td><td class="note">Rebuild the image.</td></tr>
+</table>
+
+<div class="check"><b>Check (verified Dec 24, 2026):</b> the files are in the image rootfs:
+<pre><code>R=tmp-glibc/work/mpfs_disco_kit-mchp-linux/mchp-base-image/1.0/rootfs
+ls -l $R/boot/overlays/counter_overlay.dtbo
+# -rw-r--r-- ... 418 ... counter_overlay.dtbo
+ls -l $R/lib/systemd/system/counter-overlay.service
+ls -l $R/etc/systemd/system/multi-user.target.wants/counter-overlay.service
+# -&gt; /usr/lib/systemd/system/counter-overlay.service   (the "enabled" symlink)</code></pre>
+The enable symlink is created by <code>inherit systemd</code>: the class writes an <code>enable</code> preset for the unit, and the image build (image.bbclass <code>systemd_preset_all</code>) applies it to the rootfs.</div>
+
+<h3>12.4 What happens at boot</h3>
+<ol>
+<li>systemd starts <code>sys-kernel-config.mount</code> &rarr; configfs is mounted at <code>/sys/kernel/config</code> &rarr; <code>/sys/kernel/config/device-tree/overlays/</code> exists.</li>
+<li><code>counter-overlay.service</code> runs: <code>mkdir .../overlays/counter</code>, then writes the dtbo to <code>.../counter/dtbo</code>. The kernel merges the fragment into the live device tree and the platform device <code>60020000.tkemp-counter</code> appears.</li>
+<li>No further action — the node is there on every boot.</li>
+</ol>
+
+<div class="hyp"><b>Not yet executed — boot side.</b> The image contents were verified on the build machine (Dec 24); the on-board result below is expected, not yet observed (board was powered off):
+<pre><code>systemctl status counter-overlay.service        # active (exited)
+ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
 # expected: tkemp-counter@60020000</code></pre></div>
-
-<div class="hyp"><b>Two things stand between the deployed <code>.dtbo</code> and the node appearing at boot.</b> (1) The Discovery Kit machine config removes the overlay package from the image — <code>mpfs-disco-kit.conf</code> contains <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> (whereas <code>mpfs-common.inc</code> adds it for the other PolarFire SoC machines). Whether the package must be added back in your own layer for the <code>.dtbo</code> to reach <code>/boot/overlays/</code> in the flashed image is not yet tested. (2) U-Boot must be told to load and apply the overlay at boot — check the U-Boot environment / boot script for the overlay path.</div>
 
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
@@ -904,6 +985,7 @@ The <code>.dtbo</code> is deployed to the <code>overlays/</code> directory of th
 <tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
 <tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup must come before <code>bitbake-layers</code>. Fixed <code>LAYERSERIES_COMPAT</code> to use <code>scarthgap</code> (not <code>walnascar</code>).</td></tr>
 <tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 11</b>: the custom layer is its own git repository outside the vendor workspace (<code>~/fpga/src/meta-tkemp</code>), registered by absolute path with <code>bitbake-layers add-layer</code>. The overlay source has one home — <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts</code>. The <code>.bbappend</code> enables Microchip's <code>dt-overlay-mchp</code> recipe for <code>mpfs-disco-kit</code> (<code>COMPATIBLE_MACHINE</code>, <code>DT_MACHINE</code>, <code>DT_FILES_PATH</code>) and uses the standard <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> idiom (verified with <code>bitbake -e</code>). <b>Step 12</b> verifies the deployed <code>.dtbo</code> and records what remains untested (image inclusion, U-Boot load). Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
+<tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 12 — Apply the overlay at boot: rootfs + configfs + systemd</b>. Adds a <code>counter-overlay</code> recipe (installs <code>/boot/overlays/counter_overlay.dtbo</code> from the Step 11 deploy output + a <code>counter-overlay.service</code> unit via <code>inherit systemd</code>) and an <code>mchp-base-image.bbappend</code> adding it to <code>IMAGE_INSTALL</code>. Verified: rootfs contains the dtbo, the unit, and its enabled symlink. Note added: <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> in the Discovery Kit machine config beats <code>:append</code>. Ch 7 rewritten around the three routes (base DTB patch / U-Boot <code>fdt apply</code> / kernel configfs).</td></tr>
 </table>
 
 <div class="nav">
