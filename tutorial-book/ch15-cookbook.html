@@ -792,7 +792,7 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-kernel/linux/files</pre></td><td class="note">Create the directory structure for kernel recipes.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-kernel/linux/files/</pre></td><td class="note">Copy your overlay source into the layer.</td></tr>
-<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-kernel/linux/linux-microchip_%.bbappend &lt;&lt;'EOF'
+<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-kernel/linux/linux-mchp_%.bbappend &lt;&lt;'EOF'
 # Add the counter device tree overlay to the kernel build
 KERNCONF:append = " CONFIG_OF_OVERLAY=y"
 KERNCONF:append = " CONFIG_OF_CONFIGFS=y"
@@ -801,7 +801,7 @@ KERNCONF:append = " CONFIG_OF_CONFIGFS=y"
 do_deploy:append() {
     install -m 0644 ${WORKDIR}/counter_overlay.dtbo ${DEPLOYDIR}/
 }
-EOF</pre></td><td class="note">Recipe append that enables overlay support and deploys the compiled overlay.</td></tr>
+EOF</pre></td><td class="note">Recipe append that enables overlay support and deploys the compiled overlay. The filename must match the vendor's recipe name (<code>linux-mchp</code>, not <code>linux-microchip</code>).</td></tr>
 </table>
 
 <h3>11.3 Set up the build environment</h3>
