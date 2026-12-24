@@ -782,8 +782,8 @@ BBFILE_COLLECTIONS += "meta-tkemp"
 BBFILE_PATTERN_meta-tkemp = "^${LAYERDIR}/"
 BBFILE_PRIORITY_meta-tkemp = "10"
 LAYERDEPENDS_meta-tkemp = "core"
-LAYERSERIES_COMPAT_meta-tkemp = "walnascar"
-EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your layer overrides lower-priority ones.</td></tr>
+LAYERSERIES_COMPAT_meta-tkemp = "scarthgap"
+EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your layer overrides lower-priority ones. The <code>LAYERSERIES_COMPAT</code> must match the core layer's series (check <code>openembedded-core/meta/conf/layer.conf</code>).</td></tr>
 </table>
 
 <h3>11.2 Add the kernel recipe append</h3>
