@@ -765,6 +765,64 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 </table>
 <div class="check"><b>Check:</b> same as the counter — lint, then <code>devmem2 0x60030000 w</code> returns exactly <code>0xCAFEBABE</code>.
 If an address <i>past</i> the block (0x60031000) also answers, you are seeing aliasing, not your slave.</div>
+
+<h2 id="yocto-layer">Step 11 — Permanent integration: Yocto layer</h2>
+<p class="goal">Goal: bake the device tree overlay into the shipped image, so the counter node is present at boot without runtime configfs.</p>
+
+<p>The runtime overlay (Step 9) is for learning — it disappears at reboot. For production, you integrate the overlay into the Yocto build so it becomes part of the permanent device tree. This requires a <b>custom layer</b> with a <code>.bbappend</code> for the kernel recipe.</p>
+
+<h3>11.1 Create your layer</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/yocto/workspace</pre></td><td class="note">Navigate to the Yocto workspace.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>mkdir -p meta-tkemp/conf</pre></td><td class="note">Create your custom layer directory.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/conf/layer.conf &lt;&lt;'EOF'
+BBPATH .= ":${LAYERDIR}"
+BBFILES += "${LAYERDIR}/recipes-*/*/*.bb ${LAYERDIR}/recipes-*/*/*.bbappend"
+BBFILE_COLLECTIONS += "meta-tkemp"
+BBFILE_PATTERN_meta-tkemp = "^${LAYERDIR}/"
+BBFILE_PRIORITY_meta-tkemp = "10"
+LAYERDEPENDS_meta-tkemp = "core"
+LAYERSERIES_COMPAT_meta-tkemp = "walnascar"
+EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your layer overrides lower-priority ones.</td></tr>
+</table>
+
+<h3>11.2 Add the kernel recipe append</h3>
+<p>You need to tell Yocto to include your overlay in the kernel build. This requires a <code>.bbappend</code> for the kernel recipe.</p>
+
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-kernel/linux/files</pre></td><td class="note">Create the directory structure for kernel recipes.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-kernel/linux/files/</pre></td><td class="note">Copy your overlay source into the layer.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-kernel/linux/linux-microchip_%.bbappend &lt;&lt;'EOF'
+# Add the counter device tree overlay to the kernel build
+KERNCONF:append = " CONFIG_OF_OVERLAY=y"
+KERNCONF:append = " CONFIG_OF_CONFIGFS=y"
+
+# Install the overlay into the image
+do_deploy:append() {
+    install -m 0644 ${WORKDIR}/counter_overlay.dtbo ${DEPLOYDIR}/
+}
+EOF</pre></td><td class="note">Recipe append that enables overlay support and deploys the compiled overlay.</td></tr>
+</table>
+
+<h3>11.3 Register the layer</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>bitbake-layers add-layer ../meta-tkemp</pre></td><td class="note">Add your layer to <code>build/conf/bblayers.conf</code>.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cat build/conf/bblayers.conf | grep meta-tkemp</pre></td><td class="note">Verify the layer was added.</td></tr>
+</table>
+
+<h3>11.4 Rebuild the image</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Set up the build environment.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>bitbake mchp-base-image</pre></td><td class="note">Rebuild the image with your layer integrated.</td></tr>
+</table>
+
+<div class="check"><b>Check:</b> After flashing the new image, verify the counter node is present at boot:
+<pre><code>ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
+# Should output: tkemp-counter@60020000</code></pre>
+The node is now permanent — it survives reboots without configfs.</div>
+
+<div class="fact"><b>Why this matters:</b> The Yocto layer approach keeps vendor code pristine. When Microchip updates their BSP, you pull the new <code>meta-mchp</code> and your layer continues to work — no merge conflicts, no lost customizations.</div>
+
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
 <table>
@@ -783,6 +841,7 @@ If an address <i>past</i> the block (0x60031000) also answers, you are seeing al
 <tr><th>Date</th><th>Commit</th><th>What changed in this chapter</th></tr>
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
 <tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
+<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, kernel recipe append, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system.</td></tr>
 </table>
 
 <div class="nav">

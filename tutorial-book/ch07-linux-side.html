@@ -252,6 +252,35 @@ dtc -I dtb -O dts base.dtb | less</code></pre>
 arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@40000000 { ... }</code></pre>
 <p>(Upstream: <a href="https://github.com/linux4microchip/linux/blob/linux-6.18-mchp/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi">linux4microchip/linux @ linux-6.18-mchp</a>.) The counter node belongs in <code>mpfs-disco-kit-fabric.dtsi</code>, inside <code>fabric-bus@40000000</code> — with <code>status = "okay"</code> explicit, per the note above.</p>
 
+<h3>The Yocto build system (how the kernel tree got there)</h3>
+<p>The kernel source lives in a <b>Yocto</b> workspace on the build machine. Yocto is a build system for creating custom Linux distributions — think "make for Linux distros." The engine is <b>bitbake</b>, a Python tool that reads recipes and orchestrates the build.</p>
+
+<p><b>The workspace structure:</b></p>
+<pre><code>~/fpga/yocto/workspace/
+├── meta-mchp/              ← Microchip's BSP layer (pulled by repo)
+├── openembedded-core/      ← base build system (pulled by repo)
+├── bitbake/                ← the build engine (pulled by repo)
+├── meta-openembedded/      ← extra layers (Python, networking, etc.)
+└── build/
+    └── conf/
+        ├── bblayers.conf   ← generated: which layers exist
+        └── local.conf      ← generated: machine-specific settings</code></pre>
+
+<p><b>How it was set up:</b> The workspace was cloned using <code>repo</code> (Google's multi-repo tool), which reads a manifest XML and clones all the repos at pinned revisions. Then <code>oe-init-build-env</code> (a shell script from openembedded-core) was sourced to generate the build configuration from templates.</p>
+
+<p><b>What is <code>bblayers.conf</code>?</b> It tells bitbake which layers exist and in what order. The order matters because of <code>BBFILE_PRIORITY</code> in each layer's <code>layer.conf</code> — higher priority layers override lower ones. The typical order is:</p>
+<ul>
+<li><b>Base first</b> (openembedded-core/meta) — the foundation</li>
+<li><b>Expansion layers</b> (meta-openembedded/*) — add Python, networking, etc.</li>
+<li><b>Vendor/BSP layers last</b> (meta-mchp/*) — board-specific stuff that depends on everything above</li>
+</ul>
+
+<p><b>How it was generated:</b> Microchip shipped a template (<code>bblayers.conf.sample</code>) with <code>##OEROOT##</code> placeholders. When <code>oe-init-build-env</code> ran, a <code>sed</code> substitution replaced those with real paths, producing <code>build/conf/bblayers.conf</code>.</p>
+
+<div class="fact"><b>The key principle:</b> vendor layers stay pristine. You don't modify <code>meta-mchp</code> directly — you create your own layer and add it to <code>bblayers.conf</code>. This preserves upgrade paths and avoids merge conflicts when Microchip updates their BSP.</div>
+
+<p><b>Adding your own layer:</b> You create a directory (e.g., <code>meta-tkemp</code>), add a <code>conf/layer.conf</code>, put your <code>.bbappend</code> files in it, and register it with <code>bitbake-layers add-layer</code>. The cookbook has the exact commands (<a href="ch15-cookbook.html#yocto-layer">Ch 15, "Adding a Yocto layer"</a>).</p>
+
 <h3>Getting a change onto the board: the two routes, concretely</h3>
 <table>
 <tr><th></th><th>Runtime overlay (learning loop)</th><th>Permanent (shipped image)</th></tr>
