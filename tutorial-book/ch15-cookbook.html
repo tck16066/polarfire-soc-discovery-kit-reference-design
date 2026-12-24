@@ -766,16 +766,19 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 <div class="check"><b>Check:</b> same as the counter — lint, then <code>devmem2 0x60030000 w</code> returns exactly <code>0xCAFEBABE</code>.
 If an address <i>past</i> the block (0x60031000) also answers, you are seeing aliasing, not your slave.</div>
 
-<h2 id="yocto-layer">Step 11 — Permanent integration: Yocto layer</h2>
-<p class="goal">Goal: bake the device tree overlay into the shipped image, so the counter node is present at boot without runtime configfs.</p>
+<h2 id="yocto-layer">Step 11 — Permanent integration: your own Yocto layer</h2>
+<p class="goal">Goal: get the overlay built and deployed by the Yocto build, so the counter node is part of the shipped image — without modifying any vendor layer.</p>
 
-<p>The runtime overlay (Step 9) is for learning — it disappears at reboot. For production, you integrate the overlay into the Yocto build so it becomes part of the permanent device tree. This requires a <b>custom layer</b> with a <code>.bbappend</code> for the kernel recipe.</p>
+<p>The runtime overlay (Step 9) is for learning — it disappears at reboot. For permanent integration the overlay has to be produced by the Yocto build. That takes a <b>custom layer</b>: a <code>.bbappend</code> for Microchip's <code>dt-overlay-mchp</code> recipe, plus the overlay source file itself.</p>
 
-<h3>11.1 Create your layer</h3>
+<div class="fact"><b>Where a layer lives: its own git repository, not the vendor workspace.</b> <code>~/fpga/yocto/workspace</code> is a <code>repo</code>-managed checkout of Microchip's layers (<code>bitbake</code>, <code>meta-mchp</code>, <code>meta-openembedded</code>, <code>openembedded-core</code>). It is not yours — leave it as the vendor shipped it. A custom layer is a self-contained git repository in your own source tree (<code>~/fpga/src/meta-tkemp</code>): <code>conf/layer.conf</code>, the <code>.bbappend</code>, and the source file the recipe ships (<code>files/counter_overlay.dts</code>). <code>bblayers.conf</code> (generated in <code>build/conf/</code>) is local build configuration and can point at a layer anywhere on disk — <code>bitbake-layers add-layer</code> takes an absolute path.</div>
+
+<h3>11.1 Create the layer repository</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/yocto/workspace</pre></td><td class="note">Navigate to the Yocto workspace.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>mkdir -p meta-tkemp/conf</pre></td><td class="note">Create your custom layer directory.</td></tr>
-<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/conf/layer.conf &lt;&lt;'EOF'
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/src</pre></td><td class="note">Your own source tree, next to the design repo — outside the vendor workspace.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>mkdir -p meta-tkemp/conf &amp;&amp; cd meta-tkemp</pre></td><td class="note">Create the layer directory.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>git init</pre></td><td class="note">The layer is its own git repository.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>cat &gt; conf/layer.conf &lt;&lt;'EOF'
 BBPATH .= ":${LAYERDIR}"
 BBFILES += "${LAYERDIR}/recipes-*/*/*.bb ${LAYERDIR}/recipes-*/*/*.bbappend"
 BBFILE_COLLECTIONS += "meta-tkemp"
@@ -786,60 +789,100 @@ LAYERSERIES_COMPAT_meta-tkemp = "scarthgap"
 EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your layer overrides lower-priority ones. The <code>LAYERSERIES_COMPAT</code> must match the core layer's series (check <code>openembedded-core/meta/conf/layer.conf</code>).</td></tr>
 </table>
 
-<h3>11.2 Add the kernel recipe append</h3>
-<p>You need to tell Yocto to include your overlay in the kernel build. This requires a <code>.bbappend</code> for the kernel recipe.</p>
+<h3>11.2 Add the overlay source and the recipe append</h3>
+<p>Microchip's <code>dt-overlay-mchp_git.bb</code> compiles device tree overlays and deploys them as <code>.dtbo</code> files. It is enabled only for the Icicle Kit and Video Kit — not the Discovery Kit. A <code>.bbappend</code> in your layer enables it for <code>mpfs-disco-kit</code> and feeds it your overlay, without touching vendor files.</p>
+
+<p><b>The overlay source is created here — the layer is its home.</b> One copy only: no copy in the design repo, no copy anywhere else.</p>
 
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-kernel/linux/files</pre></td><td class="note">Create the directory structure for kernel recipes.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-kernel/linux/files/</pre></td><td class="note">Copy your overlay source into the layer.</td></tr>
-<tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-kernel/linux/linux-mchp_%.bbappend &lt;&lt;'EOF'
-# Add the counter device tree overlay to the kernel build
-KERNCONF:append = " CONFIG_OF_OVERLAY=y"
-KERNCONF:append = " CONFIG_OF_CONFIGFS=y"
+<tr><td class="n">1</td><td class="c"><pre>mkdir -p recipes-bsp/dt-overlay-mchp/files</pre></td><td class="note">Recipe directory layout, matching the vendor recipe's path.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cat &gt; recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts &lt;&lt;'EOF'
+/dts-v1/;
+/plugin/;
 
-# Compile the device tree overlay
-# Note: THISDIR resolves to the base recipe dir, so we use absolute path to our layer
-do_compile:append() {
-    if [ -f "/home/tckemp/fpga/yocto/workspace/meta-tkemp/recipes-kernel/linux/files/counter_overlay.dts" ]; then
-        cp "/home/tckemp/fpga/yocto/workspace/meta-tkemp/recipes-kernel/linux/files/counter_overlay.dts" "${WORKDIR}/"
-        ${STAGING_BINDIR_NATIVE}/dtc -@ -I dts -O dtb \
-            -o "${WORKDIR}/counter_overlay.dtbo" \
-            "${WORKDIR}/counter_overlay.dts"
+/ {
+    fragment@0 {
+        target-path = "/fabric-bus@40000000";
+        __overlay__ {
+            tkemp-counter@60020000 {
+                compatible = "tkemp,counter";
+                reg = &lt;0x0 0x60020000 0x0 0x470&gt;;
+                status = "okay";
+            };
+        };
+    };
+};
+EOF</pre></td><td class="note">The overlay source — the single copy.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>cat &gt; recipes-bsp/dt-overlay-mchp/dt-overlay-mchp_git.bbappend &lt;&lt;'EOF'
+# Enable dt-overlay-mchp for the Discovery Kit and add the counter overlay
+COMPATIBLE_MACHINE:append:mpfs-disco-kit = "|mpfs-disco-kit"
+DT_MACHINE:mpfs-disco-kit = "mpfs_disco"
+DT_FILES_PATH:mpfs-disco-kit = "${WORKDIR}/git/mpfs_disco"
+
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+
+SRC_URI += "file://counter_overlay.dts"
+
+do_configure:append() {
+    if [ -d "${WORKDIR}/git" ]; then
+        install -d ${WORKDIR}/git/mpfs_disco
+        install -m 644 ${WORKDIR}/counter_overlay.dts ${WORKDIR}/git/mpfs_disco/
     fi
 }
-
-# Install the overlay into the image
-do_deploy:append() {
-    if [ -f "${WORKDIR}/counter_overlay.dtbo" ]; then
-        install -m 0644 "${WORKDIR}/counter_overlay.dtbo" "${DEPLOYDIR}/"
-    fi
-}
-EOF</pre></td><td class="note">Recipe append that compiles the overlay during <code>do_compile</code> and deploys it during <code>do_deploy</code>. <b>Gotcha:</b> <code>${THISDIR}</code> in a <code>.bbappend</code> resolves to the <i>base recipe's</i> directory (the vendor's layer), not your layer's directory — so you must use absolute paths to reference files in your own layer.</td></tr>
+EOF</pre></td><td class="note">Recipe append. <code>COMPATIBLE_MACHINE</code> lets the recipe run for <code>mpfs-disco-kit</code>; <code>DT_MACHINE</code>/<code>DT_FILES_PATH</code> point it at the directory holding the Discovery Kit overlays; <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> puts your layer's <code>files/</code> on the recipe's search path so <code>file://counter_overlay.dts</code> resolves; <code>do_configure:append()</code> copies the source into that directory before the vendor <code>do_compile</code> runs.</td></tr>
 </table>
 
-<h3>11.3 Set up the build environment</h3>
+<div class="fact"><b>Why the <code>:=</code> matters.</b> <code>${THISDIR}</code> is the directory of the file being parsed. When the <code>.bbappend</code> is parsed that is your layer's <code>recipes-bsp/dt-overlay-mchp/</code>, and the immediate-expansion operator <code>:=</code> freezes that value there. Expanded lazily (inside a shell body) it would resolve later, when <code>FILE</code> is the vendor recipe — and point into <code>meta-mchp</code> instead. <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> is the standard Yocto idiom — verified with <code>bitbake -e dt-overlay-mchp</code> (Dec 24, 2026): <code>FILESEXTRAPATHS</code> expanded to <code>…/meta-tkemp/recipes-bsp/dt-overlay-mchp/files:__default:</code>.</div>
+
+<h3>11.3 Commit the layer</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Source the build environment. This sets up PATH so bitbake commands are available.</td></tr>
+<tr><td class="n">1</td><td class="c"><pre>git add -A</pre></td><td class="note">Stage the three files.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>git commit -m "meta-tkemp: enable dt-overlay-mchp for mpfs-disco-kit, add counter overlay"</pre></td><td class="note">First commit of the layer repository.</td></tr>
 </table>
 
 <h3>11.4 Register the layer</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>bitbake-layers add-layer ../meta-tkemp</pre></td><td class="note">Add your layer to <code>build/conf/bblayers.conf</code>.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>cat build/conf/bblayers.conf | grep meta-tkemp</pre></td><td class="note">Verify the layer was added.</td></tr>
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/yocto/workspace</pre></td><td class="note">The build directory lives in the vendor workspace; the layer does not.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Source the build environment — puts <code>bitbake</code>, <code>bitbake-layers</code> on PATH.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>bitbake-layers add-layer /home/tckemp/fpga/src/meta-tkemp</pre></td><td class="note">Add your layer to <code>build/conf/bblayers.conf</code> by absolute path.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>grep meta-tkemp build/conf/bblayers.conf</pre></td><td class="note">Verify the layer is listed.</td></tr>
 </table>
 
-<h3>11.5 Rebuild the image</h3>
+<h3>11.5 Build</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Set up the build environment.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>bitbake mchp-base-image</pre></td><td class="note">Rebuild the image with your layer integrated.</td></tr>
+<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Build environment (fresh shell).</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>bitbake dt-overlay-mchp</pre></td><td class="note">Build the overlay recipe with your overlay included.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>bitbake mchp-base-image</pre></td><td class="note">Build the full image.</td></tr>
 </table>
 
-<div class="check"><b>Check:</b> After flashing the new image, verify the counter node is present at boot:
-<pre><code>ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
-# Should output: tkemp-counter@60020000</code></pre>
-The node is now permanent — it survives reboots without configfs.</div>
+<div class="check"><b>Check (verified Dec 24, 2026):</b> the recipe builds and deploys the overlay:
+<pre><code>ls -lh build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/
+# counter_overlay.dtbo</code></pre>
+The <code>.dtbo</code> is deployed to the <code>overlays/</code> directory of the deploy tree. What happens at boot is Step 12.</div>
 
-<div class="fact"><b>Why this matters:</b> The Yocto layer approach keeps vendor code pristine. When Microchip updates their BSP, you pull the new <code>meta-mchp</code> and your layer continues to work — no merge conflicts, no lost customizations.</div>
+<div class="fact"><b>Why this matters:</b> vendor layers stay pristine. When Microchip updates their BSP, you pull the new <code>meta-mchp</code> and your layer continues to work — no merge conflicts, no lost customizations. And the layer is a repository of its own: version-controlled, shareable, independent of the vendor workspace.</div>
+
+<h2 id="fit-image">Step 12 — Verify the overlay deployment</h2>
+<p class="goal">Goal: confirm the overlay was built and deployed by the Yocto build.</p>
+
+<p>Step 11 enabled Microchip's <code>dt-overlay-mchp</code> recipe for the Discovery Kit and added your overlay. This step verifies the overlay was built and deployed.</p>
+
+<p>The theory is in <a href="ch07-linux-side.html#fit-images">Ch 7, "How overlays get loaded at boot: FIT images"</a>.</p>
+
+<h3>12.1 Examine the deployed overlay</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>ls -lh build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/</pre></td><td class="note">List the deployed overlays. Should show <code>counter_overlay.dtbo</code>.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>file build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/counter_overlay.dtbo</pre></td><td class="note">Verify it's a device tree blob.</td></tr>
+</table>
+
+<p>The overlay is deployed as a standalone <code>.dtbo</code> in the deploy tree's <code>overlays/</code> directory (verified Dec 24, 2026 — Step 11.5).</p>
+
+<div class="check"><b>Check (build side, verified Dec 24, 2026):</b> <code>build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/counter_overlay.dtbo</code> exists.
+<b>Not yet executed — boot side:</b> flash the image, boot the board, look for the node:
+<pre><code>ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
+# expected: tkemp-counter@60020000</code></pre></div>
+
+<div class="hyp"><b>Two things stand between the deployed <code>.dtbo</code> and the node appearing at boot.</b> (1) The Discovery Kit machine config removes the overlay package from the image — <code>mpfs-disco-kit.conf</code> contains <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> (whereas <code>mpfs-common.inc</code> adds it for the other PolarFire SoC machines). Whether the package must be added back in your own layer for the <code>.dtbo</code> to reach <code>/boot/overlays/</code> in the flashed image is not yet tested. (2) U-Boot must be told to load and apply the overlay at boot — check the U-Boot environment / boot script for the overlay path.</div>
 
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
@@ -859,7 +902,8 @@ The node is now permanent — it survives reboots without configfs.</div>
 <tr><th>Date</th><th>Commit</th><th>What changed in this chapter</th></tr>
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
 <tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
-<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, kernel recipe append, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup (11.3) must come before <code>bitbake-layers</code> (11.4). Fixed <code>LAYERSERIES_COMPAT</code> to use <code>scarthgap</code> (not <code>walnascar</code>). Fixed recipe name to <code>linux-mchp</code> (not <code>linux-microchip</code>). Added <code>do_compile:append()</code> to compile the overlay. Fixed <code>${THISDIR}</code> gotcha: it resolves to the base recipe's directory, not your layer's — use absolute paths.</td></tr>
+<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup must come before <code>bitbake-layers</code>. Fixed <code>LAYERSERIES_COMPAT</code> to use <code>scarthgap</code> (not <code>walnascar</code>).</td></tr>
+<tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 11</b>: the custom layer is its own git repository outside the vendor workspace (<code>~/fpga/src/meta-tkemp</code>), registered by absolute path with <code>bitbake-layers add-layer</code>. The overlay source has one home — <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts</code>. The <code>.bbappend</code> enables Microchip's <code>dt-overlay-mchp</code> recipe for <code>mpfs-disco-kit</code> (<code>COMPATIBLE_MACHINE</code>, <code>DT_MACHINE</code>, <code>DT_FILES_PATH</code>) and uses the standard <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> idiom (verified with <code>bitbake -e</code>). <b>Step 12</b> verifies the deployed <code>.dtbo</code> and records what remains untested (image inclusion, U-Boot load). Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
 </table>
 
 <div class="nav">

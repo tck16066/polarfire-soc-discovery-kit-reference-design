@@ -279,7 +279,27 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 
 <div class="fact"><b>The key principle:</b> vendor layers stay pristine. You don't modify <code>meta-mchp</code> directly — you create your own layer and add it to <code>bblayers.conf</code>. This preserves upgrade paths and avoids merge conflicts when Microchip updates their BSP.</div>
 
-<p><b>Adding your own layer:</b> You create a directory (e.g., <code>meta-tkemp</code>), add a <code>conf/layer.conf</code>, put your <code>.bbappend</code> files in it, and register it with <code>bitbake-layers add-layer</code>. The cookbook has the exact commands (<a href="ch15-cookbook.html#yocto-layer">Ch 15, "Adding a Yocto layer"</a>).</p>
+<p><b>Adding your own layer:</b> a custom layer is its own git repository, created <i>outside</i> the vendor workspace (in your own source tree, e.g. <code>~/fpga/src/meta-tkemp</code>). It holds <code>conf/layer.conf</code>, your <code>.bbappend</code> files, and the source files those recipes reference. You register it by absolute path — <code>bitbake-layers add-layer /path/to/meta-tkemp</code> — which appends the path to <code>build/conf/bblayers.conf</code> (local generated build configuration, not vendor source; it can point anywhere on disk). The cookbook has the exact commands (<a href="ch15-cookbook.html#yocto-layer">Ch 15, Step 11</a>).</p>
+
+<h3 id="fit-images">How overlays get loaded at boot: FIT images</h3>
+<p>The Yocto build produces <code>counter_overlay.dtbo</code> in the deploy directory, but nothing loads it automatically at boot. To make the bootloader apply it automatically, you need to bundle it into a <b>FIT image</b> (Flattened Image Tree).</p>
+
+<p><b>What is a FIT image?</b> It's a binary container format (from U-Boot) that can hold multiple things: kernel, device tree, overlays, configuration data. The board's bootloader knows how to parse this format and apply everything it contains.</p>
+
+<p><b>The build process has five steps:</b></p>
+<ol>
+<li><b>Your source file</b> — <code>counter_overlay.dts</code> is the human-readable device tree fragment you wrote. It says "add this node at this address with these properties."</li>
+<li><b>Compile with <code>dtc</code></b> — the Device Tree Compiler turns your <code>.dts</code> text into a binary <code>.dtbo</code> blob. The kernel can't parse raw text — it needs the compiled binary format. (This is the same compiler you used when you manually compiled the overlay in <a href="ch15-cookbook.html#overlay">Ch 15, Step 9</a>.)</li>
+<li><b>Generate an ITS file</b> — ITS (Image Type Script) is a text file that tells <code>mkimage</code> what to bundle. It's like a manifest: "here's the overlay, call it 'counter', put it at this offset." You write this by hand or from a template.</li>
+<li><b>Bundle with <code>mkimage</code></b> — <code>mkimage</code> (from U-Boot tools) reads the ITS file and creates a <code>.itb</code> file — the FIT image container. This is a binary format the bootloader can parse.</li>
+<li><b>Deploy to <code>/boot</code></b> — copy the <code>.itb</code> to the boot partition. The bootloader loads it automatically and applies the overlays. No manual <code>configfs</code> commands needed.</li>
+</ol>
+
+<p><b>Microchip's approach:</b> They have a recipe called <code>dt-overlay-mchp_git.bb</code> that does exactly this. It clones a git repo of board overlays, compiles them, bundles them into a FIT image using an ITS file, and deploys the result to <code>/boot</code>.</p>
+
+<p><b>Your approach:</b> For a single custom overlay, you can create a <code>.bbappend</code> for Microchip's <code>dt-overlay-mchp</code> recipe that adds your overlay to the build. This keeps everything in your layer — no external dependencies, no fork to maintain — while still bundling the overlay into the existing FIT image infrastructure.</p>
+
+<div class="hyp"><b>Not yet implemented:</b> the <code>.bbappend</code> approach is described here for completeness, but it's not yet written. The current Step 11 deploys the <code>.dtbo</code> as a standalone file. To implement the FIT image approach, you would create a <code>.bbappend</code> for <code>dt-overlay-mchp</code> that adds your overlay source and copies it to the expected location. This is the "proper" way to make overlays load automatically at boot, but it requires more setup than the standalone <code>.dtbo</code> approach.</div>
 
 <h3>Getting a change onto the board: the two routes, concretely</h3>
 <table>

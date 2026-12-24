@@ -23,7 +23,7 @@
 <tr><td><b>3. DIP switch</b></td><td>A physical DIP switch determines whether the base register is writable. When disabled, writes are <b>rejected in hardware</b>, and the driver returns an error.</td><td>AXI error responses (<code>BRESP</code>), hardware-enforced permissions, propagating hardware failure to a Linux errno.</td></tr>
 </table>
 
-<h2>Register specification (as of Dec 5)</h2>
+<h2>Register specification</h2>
 <table>
 <tr><th>Register</th><th>Access</th><th>Behavior</th></tr>
 <tr><td>COUNTER</td><td>Read-only</td><td>Monotonically increments once per second</td></tr>

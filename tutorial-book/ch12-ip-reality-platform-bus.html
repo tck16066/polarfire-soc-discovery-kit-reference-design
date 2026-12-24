@@ -157,7 +157,7 @@ MODULE_LICENSE("GPL");</code></pre>
 <div class="fact"><b>The build is the real hurdle (verified Dec 19).</b> An out-of-tree module must be built against a kernel build matching the board's <code>6.18.17-linux4microchip-2026.04.1-g7fbe4f69684d</code> — vermagic and <code>Module.symvers</code> have to line up or <code>insmod</code> refuses it. The board has no compiler and no <code>/lib/modules/$(uname -r)/build</code> symlink; the build machine's trees are <code>6.12.33</code>. So the Microchip 6.18 source + that config + a riscv64 cross-toolchain come <i>before</i> the skeleton can load.</div>
 
 <h2>The FIC0 address map — where the counter goes</h2>
-<p>From Chapter 5, the FIC0 crossbar has 32 slave ports. The current state (verified Dec 5):</p>
+<p>From Chapter 5, the FIC0 crossbar has 32 slave ports. The address map:</p>
 
 <table>
 <tr><th>Slave</th><th>Start</th><th>End</th><th>Size</th><th>Data width</th><th>Status</th></tr>

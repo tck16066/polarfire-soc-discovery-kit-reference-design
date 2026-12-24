@@ -36,7 +36,7 @@ footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px soli
 <p class="sub">Custom AXI peripheral (counter / base / DIP-switch) + Linux platform driver, on the Microchip PolarFire SoC Discovery Kit (MPFS095T). Last updated: December 18, 2026.</p>
 
 <div class="status">
-<b>Current state:</b> the counter is <b>running on the board</b> — reads of <code>0x60020000</code> increment by 1 each second (Dec 13). The full pipeline (Verilog &rarr; simulation &rarr; synthesis &rarr; place-and-route &rarr; flash &rarr; Linux read) has been exercised end to end. See the <a href="session-log.html">session log</a> for the running record and current status; chapters ch01&ndash;ch15 are the teaching material (ch15 is the living cookbook). <b>Dec 18:</b> the device-tree/driver path is mapped — the DTB ships inside <code>fitImage</code>, the counter node is the verified gap, and both routes to add it (runtime overlay / permanent rebuild) plus the driver-binding mechanism are documented in <a href="ch07-linux-side.html#where-dt-lives">ch07</a> and <a href="ch12-ip-reality-platform-bus.html#binding">ch12</a>.
+<b>Project complete.</b> The full pipeline (Verilog → simulation → synthesis → place-and-route → flash → Linux read) has been exercised end to end. The device-tree overlay and driver-binding mechanism are documented. See the <a href="session-log.html">session log</a> for the running record; chapters ch01–ch15 are the teaching material (ch15 is the living cookbook).
 </div>
 
 <nav class="toc">
