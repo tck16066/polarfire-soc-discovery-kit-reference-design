@@ -789,9 +789,16 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
 <h3>11.2 Add the overlay recipe append</h3>
 <p>Microchip provides a recipe called <code>dt-overlay-mchp_git.bb</code> that builds device tree overlays and deploys them to <code>/boot/overlays/</code>. However, it's not enabled for the Discovery Kit by default — only the Icicle Kit and Video Kit. Create a <code>.bbappend</code> in your layer to enable it for <code>mpfs-disco-kit</code> without modifying vendor files:</p>
 
+<p><b>First, copy your overlay source into the workspace:</b></p>
+<pre><code># From the repo (on counter-peripheral branch):
+cp ~/fpga/src/polarfire-soc-discovery-kit-reference-design/linux/counter_overlay.dts ~/fpga/yocto/workspace/
+
+# Or if you have it elsewhere, copy it to the workspace root:
+cp /path/to/your/counter_overlay.dts ~/fpga/yocto/workspace/</code></pre>
+
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-bsp/dt-overlay-mchp/files</pre></td><td class="note">Create the directory structure.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-bsp/dt-overlay-mchp/files/</pre></td><td class="note">Copy your overlay source into the layer.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-bsp/dt-overlay-mchp/files/</pre></td><td class="note">Copy your overlay source into the layer. (You should have copied it to the workspace root in the step above.)</td></tr>
 <tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-bsp/dt-overlay-mchp/dt-overlay-mchp_git.bbappend &lt;&lt;'EOF'
 # Add mpfs-disco-kit support to dt-overlay-mchp
 # All modifications in this layer — vendor meta-mchp stays pristine
