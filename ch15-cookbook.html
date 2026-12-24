@@ -787,20 +787,39 @@ EOF</pre></td><td class="note">Layer configuration. Priority 10 ensures your lay
 </table>
 
 <h3>11.2 Add the overlay recipe append</h3>
-<p>Microchip provides a recipe called <code>dt-overlay-mchp_git.bb</code> that builds device tree overlays and bundles them into a FIT image. Create a <code>.bbappend</code> for this recipe to add your custom overlay:</p>
+<p>Microchip provides a recipe called <code>dt-overlay-mchp_git.bb</code> that builds device tree overlays and deploys them to <code>/boot/overlays/</code>. However, it's not enabled for the Discovery Kit by default — only the Icicle Kit and Video Kit. Create a <code>.bbappend</code> in your layer to enable it for <code>mpfs-disco-kit</code> without modifying vendor files:</p>
 
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>mkdir -p meta-tkemp/recipes-bsp/dt-overlay-mchp/files</pre></td><td class="note">Create the directory structure.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>cp counter_overlay.dts meta-tkemp/recipes-bsp/dt-overlay-mchp/files/</pre></td><td class="note">Copy your overlay source into the layer.</td></tr>
 <tr><td class="n">3</td><td class="c"><pre>cat &gt; meta-tkemp/recipes-bsp/dt-overlay-mchp/dt-overlay-mchp_git.bbappend &lt;&lt;'EOF'
-# Add the counter overlay to the build
+# Add mpfs-disco-kit support to dt-overlay-mchp
+# All modifications in this layer — vendor meta-mchp stays pristine
+
+# Enable this recipe for the Discovery Kit
+COMPATIBLE_MACHINE:append:mpfs-disco-kit = "|mpfs-disco-kit"
+
+# Set DT_MACHINE for the Discovery Kit
+DT_MACHINE:mpfs-disco-kit = "mpfs_disco"
+
+# Point to where the overlays will be placed
+DT_FILES_PATH:mpfs-disco-kit = "${WORKDIR}/git/mpfs_disco"
+
+# Add our layer files to the search path
+# Note: THISDIR resolves to the base recipe dir, so we use absolute path to our layer
+FILESEXTRAPATHS:prepend := "/home/tckemp/fpga/yocto/workspace/meta-tkemp/recipes-bsp/dt-overlay-mchp/files:"
+
+# Add our overlay source to the build
 SRC_URI += "file://counter_overlay.dts"
 
-# Copy it to the expected location in the source tree
+# Copy our overlay into the expected location after the git repo is cloned
 do_configure:append() {
-    install -m 0644 ${WORKDIR}/counter_overlay.dts ${S}/mpfs-disco-kit/
+    if [ -d "${WORKDIR}/git" ]; then
+        install -d ${WORKDIR}/git/mpfs_disco
+        install -m 644 ${WORKDIR}/counter_overlay.dts ${WORKDIR}/git/mpfs_disco/
+    fi
 }
-EOF</pre></td><td class="note">Recipe append that adds your overlay to Microchip's build. The <code>do_configure:append()</code> copies it to the directory where the recipe expects machine-specific overlays.</td></tr>
+EOF</pre></td><td class="note">Recipe append that enables <code>dt-overlay-mchp</code> for the Discovery Kit. It adds <code>mpfs-disco-kit</code> to <code>COMPATIBLE_MACHINE</code>, sets <code>DT_MACHINE=mpfs_disco</code>, and copies your overlay into the git repo's expected directory structure. The vendor's recipe stays pristine — all modifications live in your layer.</td></tr>
 </table>
 
 <h3>11.3 Register the layer</h3>
@@ -829,35 +848,26 @@ The node is now permanent — it survives reboots without configfs.</div>
 
 <div class="fact"><b>Why this matters:</b> The Yocto layer approach keeps vendor code pristine. When Microchip updates their BSP, you pull the new <code>meta-mchp</code> and your layer continues to work — no merge conflicts, no lost customizations.</div>
 
-<h2 id="fit-image">Step 12 — Bundle the overlay into the FIT image</h2>
-<p class="goal">Goal: make the overlay load automatically at boot via the bootloader, instead of requiring manual configfs commands.</p>
+<h2 id="fit-image">Step 12 — Verify the overlay deployment</h2>
+<p class="goal">Goal: confirm the overlay was built and deployed by the Yocto build.</p>
 
-<p>Step 11 created the Yocto layer and added the overlay to Microchip's <code>dt-overlay-mchp</code> recipe. This step verifies the overlay is bundled into the FIT image and explains how the bootloader applies it.</p>
+<p>Step 11 enabled Microchip's <code>dt-overlay-mchp</code> recipe for the Discovery Kit and added your overlay. This step verifies the overlay was built and deployed.</p>
 
 <p>The theory is in <a href="ch07-linux-side.html#fit-images">Ch 7, "How overlays get loaded at boot: FIT images"</a>.</p>
 
-<h3>12.1 Examine Microchip's overlay recipe</h3>
-<p>First, look at how Microchip builds overlays:</p>
+<h3>12.1 Examine the deployed overlay</h3>
 <table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>cat ~/fpga/yocto/workspace/meta-mchp/meta-mchp-common/recipes-bsp/dt-overlay-mchp/dt-overlay-mchp_git.bb</pre></td><td class="note">Read the recipe. It clones a git repo of overlays, compiles them with <code>dtc</code>, and bundles them into a FIT image using <code>mkimage</code>.</td></tr>
+<tr><td class="n">1</td><td class="c"><pre>ls -lh build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/</pre></td><td class="note">List the deployed overlays. Should show <code>counter_overlay.dtbo</code>.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>file build/tmp-glibc/deploy/images/mpfs-disco-kit/overlays/counter_overlay.dtbo</pre></td><td class="note">Verify it's a device tree blob.</td></tr>
 </table>
 
-<p>The recipe expects overlays in a directory structure matching the machine name (e.g., <code>mpfs-disco-kit/</code>). It compiles all <code>.dts</code> files in that directory and bundles them into the FIT image.</p>
+<p>The overlay is deployed as a standalone <code>.dtbo</code> file in the <code>overlays/</code> directory. The bootloader will load it from <code>/boot/overlays/</code> at boot time (assuming U-Boot is configured to do so).</p>
 
-<h3>12.2 Rebuild and verify</h3>
-<p>If you already ran Step 11.4, the overlay is already bundled. Just verify:</p>
-<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
-<tr><td class="n">1</td><td class="c"><pre>. openembedded-core/oe-init-build-env build</pre></td><td class="note">Set up the build environment.</td></tr>
-<tr><td class="n">2</td><td class="c"><pre>bitbake dt-overlay-mchp</pre></td><td class="note">Rebuild the overlay recipe (if you haven't already).</td></tr>
-<tr><td class="n">3</td><td class="c"><pre>dumpimage -l build/tmp-glibc/deploy/images/mpfs-disco-kit/fitImage</pre></td><td class="note">Inspect the FIT image. Should list your counter overlay alongside the kernel and base DTB.</td></tr>
-</table>
-
-<div class="check"><b>Check:</b> The <code>.itb</code> file now contains your overlay. The bootloader will load it automatically and apply the overlay at boot time.
-<pre><code># Boot the board and verify the counter node is present
-ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
+<div class="check"><b>Check:</b> The overlay is built and deployed. Boot the board and verify the counter node is present:
+<pre><code>ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
 # Should output: tkemp-counter@60020000</code></pre></div>
 
-<div class="hyp"><b>U-Boot configuration:</b> for the bootloader to actually apply the overlay, U-Boot needs to be configured to load overlays from the FIT image. This typically involves setting environment variables or modifying the boot command. Check your U-Boot configuration or the Microchip BSP documentation for the exact setup.</div>
+<div class="hyp"><b>U-Boot configuration:</b> for the bootloader to actually load the overlay, U-Boot needs to be configured to load overlays from <code>/boot/overlays/</code>. This typically involves setting environment variables or modifying the boot command. Check your U-Boot configuration or the Microchip BSP documentation for the exact setup.</div>
 
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
@@ -878,7 +888,7 @@ ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
 <tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
 <tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup must come before <code>bitbake-layers</code>. Fixed <code>LAYERSERIES_COMPAT</code> to use <code>scarthgap</code> (not <code>walnascar</code>).</td></tr>
-<tr><td>2026-12-24</td><td>—</td><td>Fixed <b>Step 11</b> to use Microchip's <code>dt-overlay-mchp</code> recipe via <code>.bbappend</code> (the proper approach for bundling overlays into the FIT image), instead of the kernel <code>linux-mchp</code> recipe. <b>Step 12</b> now builds on Step 11 — examines Microchip's recipe and verifies the overlay is bundled. One copy of <code>counter_overlay.dts</code> in <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/</code>. Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
+<tr><td>2026-12-24</td><td>—</td><td>Fixed <b>Step 11</b> to use Microchip's <code>dt-overlay-mchp</code> recipe via <code>.bbappend</code> (the proper approach), enabling it for <code>mpfs-disco-kit</code> without modifying vendor files. The recipe deploys overlays to <code>/boot/overlays/</code> as standalone <code>.dtbo</code> files. <b>Step 12</b> now builds on Step 11 — examines the recipe and verifies the overlay is deployed. One copy of <code>counter_overlay.dts</code> in <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/</code>. Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
 </table>
 
 <div class="nav">
