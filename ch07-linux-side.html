@@ -281,7 +281,7 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 
 <p><b>Adding your own layer:</b> You create a directory (e.g., <code>meta-tkemp</code>), add a <code>conf/layer.conf</code>, put your <code>.bbappend</code> files in it, and register it with <code>bitbake-layers add-layer</code>. The cookbook has the exact commands (<a href="ch15-cookbook.html#yocto-layer">Ch 15, "Adding a Yocto layer"</a>).</p>
 
-<h3>How overlays get loaded at boot: FIT images</h3>
+<h3 id="fit-images">How overlays get loaded at boot: FIT images</h3>
 <p>The Yocto build produces <code>counter_overlay.dtbo</code> in the deploy directory, but nothing loads it automatically at boot. To make the bootloader apply it automatically, you need to bundle it into a <b>FIT image</b> (Flattened Image Tree).</p>
 
 <p><b>What is a FIT image?</b> It's a binary container format (from U-Boot) that can hold multiple things: kernel, device tree, overlays, configuration data. The board's bootloader knows how to parse this format and apply everything it contains.</p>
