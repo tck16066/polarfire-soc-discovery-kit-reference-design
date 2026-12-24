@@ -297,9 +297,9 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 
 <p><b>Microchip's approach:</b> They have a recipe called <code>dt-overlay-mchp_git.bb</code> that does exactly this. It clones a git repo of board overlays, compiles them, bundles them into a FIT image using an ITS file, and deploys the result to <code>/boot</code>.</p>
 
-<p><b>Your approach:</b> For a single custom overlay, you can create a simpler recipe in your <code>meta-tkemp</code> layer that mimics this process but uses your local <code>counter_overlay.dts</code> instead of pulling from a git repo. This keeps everything in your layer — no external dependencies, no fork to maintain.</p>
+<p><b>Your approach:</b> For a single custom overlay, you can create a <code>.bbappend</code> for Microchip's <code>dt-overlay-mchp</code> recipe that adds your overlay to the build. This keeps everything in your layer — no external dependencies, no fork to maintain — while still bundling the overlay into the existing FIT image infrastructure.</p>
 
-<div class="hyp"><b>Not yet implemented:</b> the FIT image bundling recipe is described here for completeness, but it's not yet written. The current Step 11 deploys the <code>.dtbo</code> as a standalone file. To implement the FIT image approach, you would create a new recipe, write an ITS file, and use <code>mkimage</code> to bundle the overlay. This is the "proper" way to make overlays load automatically at boot, but it requires more setup than the standalone <code>.dtbo</code> approach.</div>
+<div class="hyp"><b>Not yet implemented:</b> the <code>.bbappend</code> approach is described here for completeness, but it's not yet written. The current Step 11 deploys the <code>.dtbo</code> as a standalone file. To implement the FIT image approach, you would create a <code>.bbappend</code> for <code>dt-overlay-mchp</code> that adds your overlay source and copies it to the expected location. This is the "proper" way to make overlays load automatically at boot, but it requires more setup than the standalone <code>.dtbo</code> approach.</div>
 
 <h3>Getting a change onto the board: the two routes, concretely</h3>
 <table>
