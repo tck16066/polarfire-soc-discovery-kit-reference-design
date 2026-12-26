@@ -931,7 +931,14 @@ EOF</pre></td><td class="note">The recipe. <code>inherit systemd</code> tells th
 <tr><td class="n">1</td><td class="c"><pre>mkdir -p ~/fpga/src/meta-tkemp/recipes-mchp/images</pre></td><td class="note">Directory matching the vendor recipe's path.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>cat &gt; ~/fpga/src/meta-tkemp/recipes-mchp/images/mchp-base-image.bbappend &lt;&lt;'EOF'
 IMAGE_INSTALL:append = " counter-overlay"
-EOF</pre></td><td class="note">Install the package into the image. The bbappend file name must match the recipe it appends to (<code>mchp-base-image.bb</code>).</td></tr>
+
+# Keep root's empty-password login working across a reflash: the vendor
+# local.conf sets EXTRA_USERS_PARAMS="passwd-expire root;", which writes
+# lastchg=0 into /etc/shadow.  OpenSSH treats that as an expired password
+# (auth_shadow_pwexpired -&gt; auth_restrict_session) and the console login
+# forces a password change.  Our hosts rely on passwordless root SSH.
+EXTRA_USERS_PARAMS:remove = "passwd-expire root;"
+EOF</pre></td><td class="note">Install the package into the image (the bbappend file name must match the recipe it appends to, <code>mchp-base-image.bb</code>), and cancel the vendor's password expiry: <code>EXTRA_USERS_PARAMS:remove</code> deletes <code>passwd-expire root;</code> from the value. Without it a flashed image has root's password marked expired &mdash; SSH connects but the session is restricted. <code>local.conf</code> is not edited. See <a href="ch07-linux-side.html#passwd-expire">Ch 7, the root password landmine</a>.</td></tr>
 </table>
 
 <div class="hyp"><b>Why not just add Microchip's <code>dt-overlay-mchp</code> package?</b> The Discovery Kit machine config removes it: <code>mpfs-disco-kit.conf</code> has <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code>. Verified with <code>bitbake -e mchp-base-image</code>: a <code>:remove</code> wins over any <code>:append</code> — <code>IMAGE_INSTALL</code> stays without it. So the overlay ships in our own package.</div>
@@ -950,7 +957,9 @@ ls -l $R/boot/overlays/counter_overlay.dtbo
 # -rw-r--r-- ... 418 ... counter_overlay.dtbo
 ls -l $R/lib/systemd/system/counter-overlay.service
 ls -l $R/etc/systemd/system/multi-user.target.wants/counter-overlay.service
-# -&gt; /usr/lib/systemd/system/counter-overlay.service   (the "enabled" symlink)</code></pre>
+# -&gt; /usr/lib/systemd/system/counter-overlay.service   (the "enabled" symlink)
+grep ^root: $R/etc/shadow
+# root::15069:0:99999:7:::      ← 3rd field is a date, not 0: no password expiry</code></pre>
 The enable symlink is created by <code>inherit systemd</code>: the class writes an <code>enable</code> preset for the unit, and the image build (image.bbclass <code>systemd_preset_all</code>) applies it to the rootfs.</div>
 
 <h3>12.4 What happens at boot</h3>
@@ -1241,6 +1250,7 @@ A second boot shows <code>applied=2046ff...</code> and the same <code>want</code
 <tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 12 — Apply the overlay at boot: rootfs + configfs + systemd</b>. Adds a <code>counter-overlay</code> recipe (installs <code>/boot/overlays/counter_overlay.dtbo</code> from the Step 11 deploy output + a <code>counter-overlay.service</code> unit via <code>inherit systemd</code>) and an <code>mchp-base-image.bbappend</code> adding it to <code>IMAGE_INSTALL</code>. Verified: rootfs contains the dtbo, the unit, and its enabled symlink. Note added: <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> in the Discovery Kit machine config beats <code>:append</code>. Ch 7 rewritten around the three routes (base DTB patch / U-Boot <code>fdt apply</code> / kernel configfs).</td></tr>
 <tr><td>2026-12-24</td><td>—</td><td><b>Step 7 audit:</b> re-verified every listing line against <code>scripts/flash_board.sh</code> on <code>counter-peripheral</code> (blob identical to the pinned <code>ac33d0b</code>) — code cells were already byte-accurate, but the note column for lines 10–16 was shifted one row down (each note described the line below it; line 16's note was empty). Realigned, and corrected the check box: the script exits 1 on any missing <code>PROGRAM PASSED</code>, so the old "failure even if the script exited 0" claim was wrong.</td></tr>
 <tr><td>2026-12-25</td><td>—</td><td>Added <b>Step 13 — In-place rootfs update: embedded initramfs + HTTP server</b>: the initramfs recipe + <code>/init</code> + kernel bbappend, build and artifact checks, the HTTP update server, writing <code>fitImage</code> to p1, post-boot checks, rollback. Also flipped <b>Step 12.4</b>'s box to verified (counter-overlay.service <code>active (exited)</code>, <code>tkemp-counter@60020000</code> in the live tree). Theory in <a href="ch07-linux-side.html#boot-chain">Ch 7, "The boot chain"</a>.</td></tr>
+<tr><td>2026-12-25</td><td>—</td><td>Step 12.2's <code>mchp-base-image.bbappend</code> listing brought up to date with the file on the build machine (the <code>EXTRA_USERS_PARAMS:remove</code> cancellation + its comment); Step 12.3's check gained the <code>etc/shadow</code> line. Theory (local.conf, <code>debug-tweaks</code>, the <code>passwd-expire</code> landmine) in <a href="ch07-linux-side.html#yocto-config">Ch 7, "Configuration: local.conf …"</a>.</td></tr>
 </table>
 
 <div class="nav">

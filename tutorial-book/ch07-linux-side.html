@@ -281,6 +281,36 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 
 <p><b>Adding your own layer:</b> a custom layer is its own git repository, created <i>outside</i> the vendor workspace (in your own source tree, e.g. <code>~/fpga/src/meta-tkemp</code>). It holds <code>conf/layer.conf</code>, your <code>.bbappend</code> files, and the source files those recipes reference. You register it by absolute path — <code>bitbake-layers add-layer /path/to/meta-tkemp</code> — which appends the path to <code>build/conf/bblayers.conf</code> (local generated build configuration, not vendor source; it can point anywhere on disk). The cookbook has the exact commands (<a href="ch15-cookbook.html#yocto-layer">Ch 15, Step 11</a>).</p>
 
+<h3 id="yocto-config">Configuration: local.conf, image features, and the root password landmine</h3>
+<p>A build has two configuration files, both generated under <code>build/conf/</code>: <code>bblayers.conf</code> says <i>which</i> layers exist; <code>local.conf</code> says how <i>this build</i> is set up &mdash; the machine, the init system, which image features are on, how many tasks run in parallel. It is not part of any layer and not vendor-tracked: it is your build's settings.</p>
+<p>The settings on this board that matter:</p>
+<table>
+<tr><th>Setting (in <code>local.conf</code>)</th><th>What it selects</th></tr>
+<tr><td><code>MACHINE = "mpfs-disco-kit"</code></td><td>Which board: picks the machine configuration from <code>meta-mchp</code> (kernel, DTB, U-Boot, partition layout).</td></tr>
+<tr><td><code>INIT_MANAGER ?= "systemd"</code></td><td>Which init system the image boots into.</td></tr>
+<tr><td><code>EXTRA_IMAGE_FEATURES ?= "debug-tweaks"</code></td><td>An image feature set: allows an empty root password and root login (below).</td></tr>
+<tr><td><code>IMAGE_CLASSES += "extrausers"</code> and <code>EXTRA_USERS_PARAMS = "passwd-expire root;"</code></td><td>The <code>extrausers</code> class applies <code>EXTRA_USERS_PARAMS</code> to the root filesystem at build time; <code>passwd-expire root;</code> marks root's password as expired.</td></tr>
+</table>
+
+<h4 id="root-no-password">Why the board lets you in without a password</h4>
+<p>This image ships with <b>no root password</b>. Three build-time pieces make that work:</p>
+<ol>
+<li><b>The password field is empty.</b> <code>/etc/shadow</code> has <code>root::&hellip;</code> — a base-passwd patch leaves the field empty rather than setting a hash.</li>
+<li><b><code>debug-tweaks</code> keeps it that way.</b> The rootfs post-processing steps that would normally undo this &mdash; <code>zap_empty_root_password</code>, <code>ssh_allow_empty_password</code>, <code>ssh_allow_root_login</code> (in <code>rootfs-postcommands.bbclass</code>) &mdash; are skipped when <code>debug-tweaks</code> is in the image features.</li>
+<li><b>sshd accepts it.</b> <code>/etc/ssh/sshd_config</code> has <code>PermitRootLogin yes</code> and <code>PermitEmptyPasswords yes</code>, and OpenSSH's <code>none</code> authentication method submits the empty password &mdash; which matches the empty stored password. So "passwordless SSH" here is not a key: there are no <code>authorized_keys</code> anywhere.</li>
+</ol>
+<div class="fact"><b>Removing <code>debug-tweaks</code> would lock the board out.</b> The empty-password access is a feature of this image, not a defect to clean up &mdash; the useful "hardening" here is not to touch it.</div>
+
+<h4 id="passwd-expire">The landmine: <code>passwd-expire root;</code></h4>
+<p>The <code>local.conf</code> also sets <code>EXTRA_USERS_PARAMS = "passwd-expire root;"</code> ("set the root password to expire on first login"). What it writes is one field: the third field of root's <code>/etc/shadow</code> line, the <b>last password change date</b>, set to <b>0</b>.</p>
+<p>In <code>shadow(5)</code> that value is a day count since 1970 &mdash; and <code>0</code> has a special meaning: <b>the user must change the password at the next login</b>. OpenSSH reads it as an expired password (<code>auth_shadow_pwexpired()</code>) and restricts the session (<code>auth_restrict_session()</code>): the connection completes, but no command can run. The console login instead demands a new password.</p>
+<p>On this board the consequence is severe: a freshly flashed image would have passwordless SSH dead (connect, then no command runs) and a console login that asks for a password change the operator cannot supply.</p>
+<p>The fix is a one-line cancellation in our own layer &mdash; the same override idiom as <code>IMAGE_INSTALL:remove</code> earlier:</p>
+<pre><code>EXTRA_USERS_PARAMS:remove = "passwd-expire root;"</code></pre>
+<p>It lives in the <code>mchp-base-image.bbappend</code> (<a href="ch15-cookbook.html#fit-image">Ch 15, Step 12.2</a>): a variable-level deletion applied to the value after everything has been assigned, so the vendor's <code>local.conf</code> and the vendor <code>meta-mchp</code> stay untouched.</p>
+<div class="fact"><b>Verified on the rebuilt rootfs (Dec 25, 2026):</b> <code>grep ^root: etc/shadow</code> &rarr; <code>root::15069:0:99999:7:::</code> &mdash; the third field is a real date, not 0. After that image was flashed to the board by the initramfs updater, passwordless root SSH still worked.</div>
+<p class="src">Source-checked Dec 25, 2026: <code>local.conf</code>, <code>rootfs-postcommands.bbclass</code>, <code>core-image.bbclass</code>, OpenSSH 9.6p1 <code>auth-passwd.c</code> / <code>auth.c</code>, the base-passwd patch, and the built rootfs's <code>etc/shadow</code> / <code>etc/ssh/sshd_config</code>.</p>
+
 <h3 id="fit-images">How an overlay reaches the kernel: the three routes</h3>
 <p>The kernel does not read a FIT image and knows nothing of "overlays". By the time Linux starts, U-Boot has handed it <b>one</b> flattened device tree — the base DTB inside the <code>fitImage</code>. An overlay can reach the live tree in only two ways: <b>U-Boot</b> merges it into the base FDT before starting the kernel, or the <b>kernel itself</b> merges it after boot through its configfs interface. A third route skips overlays entirely and edits the base DTB source.</p>
 

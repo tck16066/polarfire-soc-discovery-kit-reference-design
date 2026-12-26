@@ -639,6 +639,36 @@ dl{margin:0}
 <div class="see-also">See also: <a href="#initramfs">initramfs</a>, <a href="ch15-cookbook.html#step-update">Chapter 15, Step 13</a></div>
 </div>
 
+<div class="term" id="layer">
+<h3>layer</h3>
+<dl>
+<dt>What it is</dt><dd>A directory tree of recipes and configuration that bitbake merges into the build: the base (<code>openembedded-core/meta</code>), the vendor BSP layers (<code>meta-mchp</code>), and your own <code>meta-tkemp</code>.</dd>
+<dt>What it does</dt><dd>Layers stack; <code>bblayers.conf</code> lists them and <code>BBFILE_PRIORITY</code> decides which one wins where they overlap. A layer only adds or overrides &mdash; vendor layers stay pristine, and a custom layer holds only your additions (a <code>conf/layer.conf</code>, <code>.bbappend</code> files, and their <code>files/</code>).</dd>
+<dt>Where it appears</dt><dd><code>build/conf/bblayers.conf</code>; the custom layer <code>~/fpga/src/meta-tkemp</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#recipe">recipe</a>, <a href="#bbappend">bbappend</a>, <a href="ch07-linux-side.html#yocto-config">Chapter 7, "Configuration"</a></div>
+</div>
+
+<div class="term" id="recipe">
+<h3>recipe (.bb)</h3>
+<dl>
+<dt>What it is</dt><dd>Bitbake's build unit for one package or image &mdash; a <code>.bb</code> file with metadata and shell functions (<code>do_install()</code>, &hellip;) plus variables (<code>SRC_URI</code>, <code>IMAGE_INSTALL</code>, <code>INITRAMFS_IMAGE</code>).</dd>
+<dt>What it does</dt><dd>Defines the tasks bitbake runs for it. Examples here: <code>mchp-base-image.bb</code> (the image), <code>counter-overlay.bb</code>, <code>tkemp-initramfs.bb</code> (an initramfs image). An image recipe does not compile code &mdash; its <code>do_rootfs</code> assembles packages into a root filesystem.</dd>
+<dt>Where it appears</dt><dd><code>meta-mchp/…</code> (vendor), <code>meta-tkemp/recipes-*/*/*.bb</code> (ours). Extended by a <a href="#bbappend">bbappend</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#layer">layer</a>, <a href="#bbappend">bbappend</a></div>
+</div>
+
+<div class="term" id="bbappend">
+<h3>bbappend</h3>
+<dl>
+<dt>What it is</dt><dd>A file named <code>&lt;recipe&gt;.bbappend</code> in a layer: extra assignments appended to somebody else's recipe, without editing it.</dd>
+<dt>What it does</dt><dd>The override mechanism of the layer system. E.g. <code>linux-mchp_%.bbappend</code> sets <code>INITRAMFS_IMAGE</code>; <code>mchp-base-image.bbappend</code> adds to <code>IMAGE_INSTALL</code> and uses <code>EXTRA_USERS_PARAMS:remove</code> to cancel a <code>local.conf</code> setting. The <code>%</code> in the name matches the recipe's version; <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> is the idiom that lets a bbappend carry its own <code>files/</code>.</dd>
+<dt>Where it appears</dt><dd><code>meta-tkemp/recipes-*</code>: <code>dt-overlay-mchp_git.bbappend</code>, <code>mchp-base-image.bbappend</code>, <code>linux-mchp_%.bbappend</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#recipe">recipe</a>, <a href="#layer">layer</a>, <a href="ch15-cookbook.html#yocto-layer">Chapter 15, Step 11</a></div>
+</div>
+
 <footer style="margin-top:3rem">
 <p><a href="index.html">← Back to index</a></p>
 </footer>
