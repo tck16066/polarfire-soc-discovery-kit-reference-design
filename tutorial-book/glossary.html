@@ -292,9 +292,61 @@ dl{margin:0}
 <dt>What it does</dt>
 <dd>Probe function: maps the device's registers using <code>devm_ioremap_resource()</code> or <code>devm_platform_ioremap_resource()</code>, then reads/writes them with <code>readl()</code>/<code>writel()</code>. Exposes the device to userspace via sysfs, a character device, or other interfaces.</dd>
 <dt>Why it matters for us</dt>
-<dd>Our counter will be a platform driver: matched by a <code>compatible</code> string in the device tree, maps the counter's register block, and provides userspace access to read the counter and write the base register.</dd>
+<dd>The counter is one: matched by a <code>compatible</code> string in the device tree, maps the counter's register block, and provides userspace access to read the counter and write the base register.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch07-linux-side.html">Chapter 7</a> (Linux driver design)</div>
+<div class="see-also">See also: <a href="ch07-linux-side.html#the-driver">Chapter 7, "The platform driver"</a></div>
+</div>
+
+<div class="term" id="miscdevice">
+<h3>Miscdevice</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Linux's "minor" character-device mechanism: a shortcut for a driver that just needs a <code>/dev</code> node, without registering a whole device-class number range.</dd>
+<dt>What it does</dt>
+<dd><code>misc_register()</code> creates <code>/dev/&lt;name&gt;</code> with a dynamically assigned major (10) and minor number; the driver supplies the file operations (read/write/ioctl/poll).</dd>
+<dt>Why it matters for us</dt>
+<dd><code>/dev/tkemp-counter</code> is a miscdevice &mdash; that is why it appears as a character device with no udev rule and no node-creation script.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html#driver-anatomy">Chapter 7, "Anatomy"</a></div>
+</div>
+
+<div class="term" id="sysfs">
+<h3>Sysfs</h3>
+<dl>
+<dt>What it is</dt>
+<dd>The kernel's filesystem view of its device/driver/bus model, mounted at <code>/sys</code>. Every device is a directory; its attributes are files inside it.</dd>
+<dt>What it does</dt>
+<dd>Reading or writing a sysfs file calls the driver's show/store function. It is self-describing: list the device directory and you see everything it exposes.</dd>
+<dt>Why it matters for us</dt>
+<dd>The counter's read-only <code>counter</code> attribute is a sysfs file; <code>cat</code>-ing it reads the live 1 Hz register. The four-step introspection method works for any device.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch07-linux-side.html#driver-sysfs">Chapter 7, "sysfs and introspection"</a></div>
+</div>
+
+<div class="term" id="sstate">
+<h3>Sstate (shared state)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Yocto/OpenEmbedded's shared-state cache: each build task's output is stored, keyed by a hash of its inputs.</dd>
+<dt>What it does</dt>
+<dd>On a rebuild, tasks whose inputs have not changed are restored from cache instead of rerun. Fast &mdash; but a task whose input hash did not change (e.g. a package whose version stayed the same) can restore stale output.</dd>
+<dt>Why it matters for us</dt>
+<dd>After editing the driver, a green <code>bitbake</code> can still ship an old <code>.ko</code> if the rootfs task was cached; verify the artifact's content, not the build's exit code.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch15-cookbook.html#step-driver">Chapter 15, Step 14</a></div>
+</div>
+
+<div class="term" id="hot-swap">
+<h3>Hot-swap (a kernel module)</h3>
+<dl>
+<dt>What it is</dt>
+<dd>Replacing a loaded kernel module on a running system without rebooting or re-flashing.</dd>
+<dt>What it does</dt>
+<dd><code>rmmod</code> the old module, copy the new <code>.ko</code> into <code>/lib/modules/&lt;ver&gt;/updates/</code>, <code>modprobe</code> it. Seconds instead of a rootfs re-flash.</dd>
+<dt>Why it matters for us</dt>
+<dd>The fast iteration loop for driver changes. It survives a reboot but not a rootfs re-flash &mdash; bake it into the image for durability.</dd>
+</dl>
+<div class="see-also">See also: <a href="ch15-cookbook.html#step-driver">Chapter 15, Step 14.6</a></div>
 </div>
 
 <div class="term" id="mmio">

@@ -460,18 +460,70 @@ Relying on default #size-cells value</code></pre>
 <p class="src">Verified Dec 18, 2026 against: <code>fitImage</code> on the board (FIT parsed; base DTB extracted and decompiled), the live <code>/proc/device-tree</code> and <code>/sys/bus/platform/devices/</code>, p1 (<code>boot.scr</code>, <code>uboot.env</code>), the board's kernel config, and the yocto kernel source on the build machine.</p>
 
 <h2>Where the integration question landed</h2>
-<p>Both items that used to be queued are now answered on the hardware side: the node goes under <code>fabric-bus@40000000</code> with <code>compatible</code> + <code>reg</code>, and the integration mechanism is the <code>sd_instantiate_component</code> + <code>sd_connect_pins</code> + <code>SLAVE*_START_ADDR</code> trio described in Ch&nbsp;4/5/11/13. What remains is writing it down (DT) and writing the driver.</p>
+<p>Both items that used to be queued are now answered on the hardware side: the node goes under <code>fabric-bus@40000000</code> with <code>compatible</code> + <code>reg</code>, and the integration mechanism is the <code>sd_instantiate_component</code> + <code>sd_connect_pins</code> + <code>SLAVE*_START_ADDR</code> trio described in Ch&nbsp;4/5/11/13. The device tree is written (the overlay) and the driver is written and verified on the board (<a href="#the-driver">"The platform driver"</a>).</p>
 
-<h2>What the driver will look like (sketch, not yet designed)</h2>
+<h2 id="the-driver">The platform driver: from device to userspace</h2>
+<p>The overlay creates the <i>device</i>; a driver is what claims it. This section is the driver this project actually wrote &mdash; the design decisions, the one real bug it had, and the second interface (sysfs) it exposes. The executable version &mdash; every recipe file, the build commands, and the checks &mdash; is <a href="ch15-cookbook.html#step-driver">Ch 15, Step 14</a>.</p>
+
+<h3 id="driver-decision">The decision: a platform driver, not UIO</h3>
+<p>Linux offers two mainstream ways to reach a memory-mapped peripheral like this counter, and the choice shapes everything after it:</p>
 <ul>
-<li>A <b>platform driver</b> matched by <code>compatible</code> string from the device tree.</li>
-<li>Probe: <code>devm_ioremap_resource()</code> (or <code>devm_platform_ioremap_resource()</code>) to map the register block.</li>
-<li>Read COUNTER with <code>readl()</code>; poll or wait for the 1 Hz tick.</li>
-<li>Write BASE with <code>writel()</code>; stage 3 adds error detection.</li>
-<li>Stage 3: a rejected write must surface as an AXI error response (<code>BRESP</code> ≠ OKAY) from the fabric. The question to answer when we get there: how does that error propagate on this platform — as an AXI SLVERR/DECERR reaching the CPU (which on RISC-V typically manifests as a bus error/exception, not a clean errno), or via some interconnect error-reporting path? The driver's job is to translate whatever mechanism exists into an appropriate Linux error for its caller.</li>
+<li><b>UIO</b> (userspace I/O) maps the registers into a userspace process and hands it interrupts through a file descriptor. It is the right tool when the processing logic belongs in userspace &mdash; complex protocols, frequent iteration, no kernel rebuild per change. The kernel side stays a few dozen lines of boilerplate.</li>
+<li>A <b>platform driver</b> (<a href="glossary.html#platform-driver">glossary</a>) lives in the kernel. The driver core matches it to the device by the device-tree <code>compatible</code> string, calls its probe function once, and the driver maps the registers with <code>ioremap()</code> and exposes them through a standard interface.</li>
 </ul>
+<p>This counter is three registers read with a load instruction. There is no protocol to iterate on and no interrupt yet, so the kernel side is smaller than the UIO plumbing it would replace, and it gets a standard device node and sysfs file for free. <b>Decision: a platform driver.</b> (The board's kernel command line still carries <code>uio_pdrv_genirq.of_id=generic-uio</code> from the stock image &mdash; that binds nothing here, because no device declares <code>generic-uio</code> as its compatible.)</p>
 
-<div class="hyp"><b>Caution:</b> the exact error-propagation mechanism (AXI response → CPU exception vs. interconnect error interrupt vs. driver-visible status) is <b>not yet designed or verified</b>. Do not assume <code>writel()</code> "returns an error" — on most SoCs it does not; the failure mode is architecture-specific. This is a genuine open engineering question for stage 3, and a good one to resolve with Microchip docs when we reach it.</div>
+<h3 id="driver-anatomy">Anatomy: match table, probe, and the char device</h3>
+<p>Three pieces, in the order the kernel runs them:</p>
+<ol>
+<li><b>The match table.</b> An <code>of_device_id</code> array listing <code>.compatible = "tkemp,counter"</code> &mdash; the same string the overlay's node carries. This is the only link between the hardware description and the driver; change one and you must change the other (the maintenance map in Ch 15 tracks it).</li>
+<li><b>Probe.</b> When the driver core matches, it calls probe once. Probe maps the register block (<code>ioremap</code> on the <code>reg</code> address from the device tree), saves its own state with <code>platform_set_drvdata()</code>, and registers the userspace interface. If any step fails, probe returns an error and the device stays unbound &mdash; the same "unbound" state the overlay alone leaves it in.</li>
+<li><b>The userspace interface: a misc char device.</b> A <b>miscdevice</b> (<a href="glossary.html#miscdevice">glossary</a>) is the kernel's "I just need a /dev node" mechanism: register it and Linux creates <code>/dev/tkemp-counter</code> with a dynamically allocated major/minor number. The driver supplies four file operations:
+<ul>
+<li><code>read()</code> &mdash; one decimal ASCII value (the counter); see the bug below;</li>
+<li><code>write()</code> &mdash; parse a decimal number into the BASE register;</li>
+<li><code>ioctl()</code> &mdash; binary u32 access (read counter/base/heartbeat, set base) for programs that want exact values;</li>
+<li><code>poll()</code> &mdash; a stub for now; it becomes real when the peripheral gains an interrupt.</li>
+</ul></li>
+</ol>
+
+<h3 id="driver-read-eof">The read() bug: why cat never finished</h3>
+<p>The first version of <code>read()</code> returned the counter on every call and ignored the file position. The symptom was unmistakable the moment it was run on the board:</p>
+<pre><code>$ cat /dev/tkemp-counter
+179
+180
+180
+218
+...   # never stops; 32 MB in 40 seconds; cat must be killed</code></pre>
+<p><b>The discriminating test:</b> the values kept incrementing and <code>cat</code> kept printing them &mdash; the device and the register were fine. What never happened was the <i>end</i> of the read. That isolates the fault to the file interface, not the hardware.</p>
+<p><b>The cause:</b> a char device's <code>read()</code> has a contract &mdash; return the number of bytes produced, or <b>0 to mean "end of file."</b> A <code>read()</code> that always returns more than zero is telling every consumer "there is always more," so <code>cat</code>, <code>dd</code>, and anything that reads to EOF loop forever. The kernel passes each read a file-position pointer (<code>*ppos</code>); the first version discarded it.</p>
+<p><b>The fix</b> is to make the first read in an open consume the value and every later read return 0:</p>
+<pre><code>if (*ppos &gt; 0)
+    return 0;          /* end of file: this open() already reported */
+...
+*ppos += n;            /* advance so the next read() sees ppos &gt; 0 */
+return n;</code></pre>
+<p>Now <code>cat</code> prints one value and exits cleanly; reopening (or seeking back to 0) samples again. Programs that want to poll keep using <code>ioctl()</code>, which is not subject to the EOF rule. Verified on the board Dec 26, 2026: <code>cat /dev/tkemp-counter</code> prints one value and returns exit status 0.</p>
+<div class="fact"><b>The transferable rule:</b> if a userspace tool that reads a file to EOF hangs, suspect a <code>read()</code> that never returns 0 before checking the device. The file position is the EOF signal.</div>
+
+<h3 id="driver-sysfs">The second interface: sysfs, and how to introspect it</h3>
+<p>A char device is good for programs; a <b>sysfs</b> attribute (<a href="glossary.html#sysfs">glossary</a>) is good for people and shell scripts &mdash; a plain file you can <code>cat</code>, with no device node to manage. The driver adds one read-only attribute by declaring it with <code>DEVICE_ATTR_RO(counter)</code> and attaching an attribute group to the driver through <code>.dev_groups</code>. The kernel then creates the file under the device's sysfs directory automatically:</p>
+<pre><code>$ cat /sys/bus/platform/devices/60020000.tkemp-counter/counter
+1136</code></pre>
+<p><b>Sysfs is self-describing.</b> A device's directory <i>is</i> the list of everything it exposes &mdash; you do not need special tooling to discover it, and the same four steps work for any device on any bus:</p>
+<ol>
+<li><b>Locate the device.</b> Platform devices live under <code>/sys/bus/platform/devices/</code>, named <code>&lt;reg-address&gt;.&lt;node-name&gt;</code> from the device tree: <code>ls /sys/bus/platform/devices/ | grep -i counter</code> &rarr; <code>60020000.tkemp-counter</code>.</li>
+<li><b>List it with file types.</b> <code>ls -l</code> the device directory; the leading character tells you what each entry is: <code>-</code> a regular file (an attribute you can read), <code>l</code> a symlink (a pointer to a related object), <code>d</code> a directory (a subgroup).</li>
+<li><b>Keep the real attributes.</b> <code>find &lt;devdir&gt; -maxdepth 1 -type f</code> drops the symlinks and directories.</li>
+<li><b>Read it.</b> <code>cat &lt;devdir&gt;/counter</code>.</li>
+</ol>
+<p>Two things make the listing reliable. <b>Driver-added versus infrastructure:</b> every platform device ships the same baseline files (<code>uevent</code>, <code>modalias</code>, <code>driver</code>, <code>driver_override</code>, <code>of_node</code>, <code>subsystem</code>, <code>power/</code>); anything <i>extra</i> &mdash; here <code>counter</code> &mdash; came from the driver. And <b>permissions are readability:</b> <code>-r--r--r--</code> (0444) is a read-only attribute; no read bit means you cannot read it. (The <code>4096</code> size <code>ls</code> shows for these files is just sysfs's page buffer; <code>cat</code> returns the real content.) The <code>of_node</code> symlink ties the sysfs device back to its device-tree node, so <code>readlink .../of_node</code> lands in <code>/proc/device-tree</code>.</p>
+<div class="fact"><b>Verified on the board (Dec 26, 2026):</b> the attribute reads the live hardware &mdash; two reads two seconds apart returned 830 then 832, tracking the 1 Hz counter, and agreeing with <code>/dev/tkemp-counter</code>.</div>
+
+<h3 id="driver-load">How it ships and loads</h3>
+<p>The driver is built as a kernel module by the custom Yocto layer and installed under <code>/lib/modules/&lt;kernel-version&gt;/updates/</code>; a small systemd oneshot unit (<code>tkemp-counter-load.service</code>) runs <code>modprobe</code> at boot, ordered <i>after</i> <code>counter-overlay.service</code> &mdash; the overlay must create the device before the driver can bind to it. The packaging mechanism (why the module gets a versioned package name, how the unversioned <code>IMAGE_INSTALL</code> entry resolves) is explained in <a href="#yocto-config">"Configuration"</a> and executed in <a href="ch15-cookbook.html#step-driver">Ch 15, Step 14</a>.</p>
+
+<div class="hyp"><b>Caution (stage 3, still open):</b> when BASE writes become DIP-switch gated, a rejected write must surface as an AXI error response (<code>BRESP</code> &ne; OKAY) from the fabric. How that error reaches Linux on this platform &mdash; an AXI SLVERR/DECERR becoming a RISC-V bus error/exception, versus an interconnect error-reporting path &mdash; is <b>not yet designed or verified</b>. Do not assume <code>writel()</code> "returns an error"; on most SoCs it does not, and the failure mode is architecture-specific. This is open question 5 in the register below.</div>
 
 <h2>Build/flash pipeline (now exercised end to end)</h2>
 <p>As of Dec 13 the whole pipeline has been run and the counter observed from Linux: edit the Libero design (Tcl scripts) &rarr; <b>fresh</b> project generation &rarr; synthesize &rarr; place-and-route &rarr; export a programming <code>.job</code> &rarr; flash with FPExpress on the thinkpad &rarr; the board reboots into the new design &rarr; read registers with <code>devmem2</code> (or later, the driver). Two traps that cost days &mdash; a silently re-used project and a forgotten HDL import &mdash; are documented in <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch&nbsp;11</a>.</p>

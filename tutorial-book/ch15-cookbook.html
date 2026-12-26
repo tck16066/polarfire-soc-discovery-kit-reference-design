@@ -1225,6 +1225,379 @@ A second boot shows <code>applied=2046ff...</code> and the same <code>want</code
 <li><code>switch_root /newroot /sbin/init</code> &rarr; systemd.</li>
 </ol>
 
+<h2 id="step-driver">Step 14 — Write the driver: platform driver + char device + sysfs</h2>
+<p class="goal">Goal: turn the unbound platform device into a usable one — a kernel module that maps the counter's registers, exposes <code>/dev/tkemp-counter</code> and a sysfs <code>counter</code> attribute, and loads at boot. Theory: <a href="ch07-linux-side.html#the-driver">Ch 7, "The platform driver"</a>.</p>
+<p>The driver is three small recipes in the custom layer (<code>~/fpga/src/meta-tkemp</code>): the module itself, a systemd unit that loads it at boot, and an addition to the image. Every listing below is embedded from the layer files on the build machine — re-read them there before trusting a copy here.</p>
+
+<h3>14.1 The module recipe</h3>
+<p><code>recipes-kernel/tkemp-counter/tkemp-counter.bb</code> and its <code>files/Makefile</code>. <code>inherit module</code> is the OpenEmbedded class that builds an out-of-tree kernel module against the target kernel; the Makefile is the standard <code>obj-m</code> + <code>$(MAKE) -C $(KERNEL_SRC) M=$(SRC)</code> incantation. The license md5 comes from <code>${COMMON_LICENSE_DIR}</code>, not a downloaded file.</p>
+<pre><code>SUMMARY = "Platform driver + char device for the tkemp counter AXI slave"
+DESCRIPTION = "Out-of-tree kernel module exposing the counter's COUNTER/BASE/HEARTBEAT registers as /dev/tkemp-counter"
+LICENSE = "GPL-2.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
+
+inherit module
+
+SRC_URI = "file://Makefile \
+           file://tkemp-counter.c \
+          "
+
+S = "${WORKDIR}"
+
+RPROVIDES:${PN} += "kernel-module-tkemp-counter"</code></pre>
+<pre><code>obj-m := tkemp-counter.o
+
+SRC := $(shell pwd)
+
+all:
+	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules
+
+modules_install:
+	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules_install
+
+clean:
+	rm -f *.o *~ core .depend .*.cmd *.ko *.mod.c
+	rm -f Module.markers Module.symvers modules.order
+	rm -rf .tmp_versions Modules.symvers</code></pre>
+
+<h3>14.2 The driver source</h3>
+<p><code>files/tkemp-counter.c</code> — the whole driver. The pieces that matter: the <code>of_device_id</code> match table (<code>"tkemp,counter"</code>, the same string as the overlay node), probe (<code>ioremap</code> + <code>platform_set_drvdata</code> + <code>misc_register</code>), the four file operations (note the <code>*ppos</code> EOF handling in <code>read()</code>), and the sysfs attribute group wired through <code>.dev_groups</code>.</p>
+<pre><code>// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * tkemp-counter.c - platform driver + char device for the tkemp counter AXI slave.
+ *
+ * Hardware: counter_axi_slave.v @ 0x60020000 (FIC0 slave2), compatible "tkemp,counter".
+ *   0x00 COUNTER    RO  increments at 1 Hz
+ *   0x04 BASE       RW  byte-strobed store (not yet added to counter - stage 2)
+ *   0x0C HEARTBEAT  RO  increments every ACLK (125 MHz) - liveness
+ *
+ * Char device /dev/tkemp-counter (misc):
+ *   read()   -&gt; COUNTER as decimal ASCII (cat-friendly)
+ *   write()  -&gt; BASE from decimal ASCII
+ *   ioctl()  -&gt; binary u32 access to COUNTER/BASE/HEARTBEAT
+ *   poll()   -&gt; stub; no interrupt source yet (see TODO)
+ */
+
+#include &lt;linux/module.h&gt;
+#include &lt;linux/platform_device.h&gt;
+#include &lt;linux/io.h&gt;
+#include &lt;linux/miscdevice.h&gt;
+#include &lt;linux/fs.h&gt;
+#include &lt;linux/uaccess.h&gt;
+#include &lt;linux/poll.h&gt;
+#include &lt;linux/wait.h&gt;
+#include &lt;linux/slab.h&gt;
+#include &lt;linux/kernel.h&gt;
+#include &lt;linux/device.h&gt;
+#include &lt;linux/sysfs.h&gt;
+#include &lt;linux/mod_devicetable.h&gt;
+#include &lt;linux/kstrtox.h&gt;
+#include &lt;linux/sprintf.h&gt;
+
+#define REG_COUNTER    0x00
+#define REG_BASE       0x04
+#define REG_HEARTBEAT  0x0C
+
+#define TKEMP_IOC_MAGIC 'k'
+#define TKEMP_IOC_GET_COUNTER    _IOR(TKEMP_IOC_MAGIC, 1, u32)
+#define TKEMP_IOC_GET_BASE       _IOR(TKEMP_IOC_MAGIC, 2, u32)
+#define TKEMP_IOC_SET_BASE       _IOW(TKEMP_IOC_MAGIC, 3, u32)
+#define TKEMP_IOC_GET_HEARTBEAT  _IOR(TKEMP_IOC_MAGIC, 4, u32)
+
+struct tkemp_counter {
+    void __iomem      *regs;
+    struct miscdevice  miscdev;
+    wait_queue_head_t  wq;   /* TODO: IRQ handler will wake this */
+    /* TODO: int irq; */
+};
+
+/* Single counter device in this system. */
+static struct tkemp_counter *tkemp_tc;
+
+static ssize_t tkemp_read(struct file *filp, char __user *buf, size_t len, loff_t *ppos)
+{
+    struct tkemp_counter *tc = filp-&gt;private_data;
+    char kbuf[16];
+    int n;
+
+    /* One-shot (cat-friendly): a read() that always returns &gt;0 never
+     * signals EOF, so cat loops forever. Consume-once via the file
+     * position: the first read in an open() returns the count, later
+     * reads in the same open() return 0. Reopen (or lseek back to 0) to
+     * sample again; use ioctl TKEMP_IOC_GET_COUNTER for polling. */
+    if (*ppos &gt; 0)
+        return 0;
+
+    n = scnprintf(kbuf, sizeof(kbuf), "%u\n", readl(tc-&gt;regs + REG_COUNTER));
+    if (len &lt; n)
+        return -EINVAL;
+    if (copy_to_user(buf, kbuf, n))
+        return -EFAULT;
+    *ppos += n;
+    return n;
+}
+
+static ssize_t tkemp_write(struct file *filp, const char __user *buf, size_t len, loff_t *ppos)
+{
+    struct tkemp_counter *tc = filp-&gt;private_data;
+    char kbuf[16];
+    unsigned int val;
+
+    (void)ppos;
+    if (len == 0 || len &gt;= sizeof(kbuf))
+        return -EINVAL;
+    if (copy_from_user(kbuf, buf, len))
+        return -EFAULT;
+    kbuf[len] = '\0';
+    if (kstrtouint(kbuf, 10, &amp;val))
+        return -EINVAL;
+    writel(val, tc-&gt;regs + REG_BASE);
+    return len;
+}
+
+static long tkemp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+    struct tkemp_counter *tc = filp-&gt;private_data;
+    u32 val;
+
+    switch (cmd) {
+    case TKEMP_IOC_GET_COUNTER:
+        val = readl(tc-&gt;regs + REG_COUNTER);
+        if (copy_to_user((u32 __user *)arg, &amp;val, sizeof(val)))
+            return -EFAULT;
+        return 0;
+    case TKEMP_IOC_GET_BASE:
+        val = readl(tc-&gt;regs + REG_BASE);
+        if (copy_to_user((u32 __user *)arg, &amp;val, sizeof(val)))
+            return -EFAULT;
+        return 0;
+    case TKEMP_IOC_SET_BASE:
+        if (copy_from_user(&amp;val, (u32 __user *)arg, sizeof(val)))
+            return -EFAULT;
+        writel(val, tc-&gt;regs + REG_BASE);
+        return 0;
+    case TKEMP_IOC_GET_HEARTBEAT:
+        val = readl(tc-&gt;regs + REG_HEARTBEAT);
+        if (copy_to_user((u32 __user *)arg, &amp;val, sizeof(val)))
+            return -EFAULT;
+        return 0;
+    default:
+        return -ENOTTY;
+    }
+}
+
+static unsigned int tkemp_poll(struct file *filp, struct poll_table_struct *wait)
+{
+    /* TODO: no interrupt source yet. When the hardware IRQ is wired:
+     *   - request_irq() in probe; handler calls wake_up_interruptible(&amp;tc-&gt;wq)
+     *   - poll_wait(filp, &amp;tc-&gt;wq, wait); here
+     *   - return POLLIN when an event is pending.
+     * For now there are no events, so report none.
+     */
+    (void)filp;
+    (void)wait;
+    return 0;
+}
+
+static int tkemp_open(struct inode *inode, struct file *filp)
+{
+    filp-&gt;private_data = tkemp_tc;
+    return 0;
+}
+
+static int tkemp_release(struct inode *inode, struct file *filp)
+{
+    return 0;
+}
+
+static const struct file_operations tkemp_fops = {
+    .owner          = THIS_MODULE,
+    .open           = tkemp_open,
+    .release        = tkemp_release,
+    .read           = tkemp_read,
+    .write          = tkemp_write,
+    .unlocked_ioctl = tkemp_ioctl,
+    .poll           = tkemp_poll,
+};
+
+static int tkemp_probe(struct platform_device *pdev)
+{
+    struct tkemp_counter *tc;
+    struct resource *res;
+    int ret;
+
+    tc = devm_kzalloc(&amp;pdev-&gt;dev, sizeof(*tc), GFP_KERNEL);
+    if (!tc)
+        return -ENOMEM;
+
+    res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+    if (!res) {
+        dev_err(&amp;pdev-&gt;dev, "no memory resource\n");
+        return -EINVAL;
+    }
+    tc-&gt;regs = devm_ioremap_resource(&amp;pdev-&gt;dev, res);
+    if (IS_ERR(tc-&gt;regs))
+        return PTR_ERR(tc-&gt;regs);
+
+    init_waitqueue_head(&amp;tc-&gt;wq);
+    /* TODO: request_irq() here once the hardware interrupt is wired. */
+
+    tc-&gt;miscdev.minor = MISC_DYNAMIC_MINOR;
+    tc-&gt;miscdev.name  = "tkemp-counter";
+    tc-&gt;miscdev.fops  = &amp;tkemp_fops;
+
+    ret = misc_register(&amp;tc-&gt;miscdev);
+    if (ret) {
+        dev_err(&amp;pdev-&gt;dev, "misc_register failed: %d\n", ret);
+        return ret;
+    }
+
+    tkemp_tc = tc;
+    platform_set_drvdata(pdev, tc);
+    dev_info(&amp;pdev-&gt;dev, "tkemp-counter registered (phys 0x%llx)\n", (u64)res-&gt;start);
+    return 0;
+}
+
+static void tkemp_remove(struct platform_device *pdev)
+{
+    struct tkemp_counter *tc = platform_get_drvdata(pdev);
+
+    /* TODO: free_irq() once the interrupt is wired. */
+    misc_deregister(&amp;tc-&gt;miscdev);
+    tkemp_tc = NULL;
+}
+
+/*
+ * sysfs: expose the counter as a cat-able read-only attribute at
+ * /sys/bus/platform/devices/60020000.tkemp-counter/counter
+ */
+static ssize_t counter_show(struct device *dev,
+                struct device_attribute *attr, char *buf)
+{
+    struct tkemp_counter *tc = dev_get_drvdata(dev);
+
+    return sysfs_emit(buf, "%u\n", readl(tc-&gt;regs + REG_COUNTER));
+}
+static DEVICE_ATTR_RO(counter);
+
+static struct attribute *tkemp_counter_attrs[] = {
+    &amp;dev_attr_counter.attr,
+    NULL,
+};
+
+static const struct attribute_group tkemp_counter_group = {
+    .attrs = tkemp_counter_attrs,
+};
+
+static const struct attribute_group *tkemp_counter_groups[] = {
+    &amp;tkemp_counter_group,
+    NULL,
+};
+
+static const struct of_device_id tkemp_of_match[] = {
+    { .compatible = "tkemp,counter" },
+    { /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(of, tkemp_of_match);
+
+static struct platform_driver tkemp_driver = {
+    .probe  = tkemp_probe,
+    .remove = tkemp_remove,   /* void in 6.18 */
+    .driver = {
+        .name           = "tkemp-counter",
+        .of_match_table = tkemp_of_match,
+        .dev_groups     = tkemp_counter_groups,
+    },
+};
+
+module_platform_driver(tkemp_driver);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("tkemp counter AXI slave: char device for COUNTER/BASE/HEARTBEAT");</code></pre>
+
+<h3>14.3 The boot-time load unit</h3>
+<p><code>recipes-kernel/tkemp-counter-load/tkemp-counter-load.bb</code> and <code>files/tkemp-counter-load.service</code>. The unit is a oneshot that runs <code>modprobe</code>, ordered <b>after</b> <code>counter-overlay.service</code> — the overlay must create the device before the driver can bind to it.</p>
+<pre><code>SUMMARY = "Auto-load the tkemp counter platform driver at boot"
+DESCRIPTION = "systemd oneshot that loads tkemp-counter after the counter device-tree overlay is applied"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+inherit systemd
+
+SRC_URI = "file://tkemp-counter-load.service"
+
+S = "${WORKDIR}"
+
+SYSTEMD_SERVICE:${PN} = "tkemp-counter-load.service"
+SYSTEMD_AUTO_ENABLE = "enable"
+
+RDEPENDS:${PN} += "kernel-module-tkemp-counter"
+
+do_install() {
+    install -d ${D}${systemd_system_unitdir}
+    install -m 0644 ${WORKDIR}/tkemp-counter-load.service ${D}${systemd_system_unitdir}/
+}</code></pre>
+<pre><code>[Unit]
+Description=Load the tkemp counter platform driver
+After=counter-overlay.service
+Wants=counter-overlay.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe tkemp-counter
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+
+<h3>14.4 Add it to the image</h3>
+<p>The <code>mchp-base-image.bbappend</code> adds the module and the load unit to <code>IMAGE_INSTALL</code>. The unversioned name <code>kernel-module-tkemp-counter</code> resolves because the built package <code>Provides:</code> it — the <code>module</code> class names kernel packages with the kernel version appended (<code>kernel-module-tkemp-counter-&lt;kernelver&gt;</code>), and the unversioned name is the virtual it provides.</p>
+<pre><code>IMAGE_INSTALL:append = " counter-overlay kernel-module-tkemp-counter tkemp-counter-load"
+
+# Keep root's empty-password login working across a reflash: the vendor
+# local.conf sets EXTRA_USERS_PARAMS="passwd-expire root;", which writes
+# lastchg=0 into /etc/shadow.  OpenSSH treats that as an expired password
+# (auth_shadow_pwexpired -&gt; auth_restrict_session) and the console login
+# forces a password change.  Our hosts rely on passwordless root SSH.
+EXTRA_USERS_PARAMS:remove = "passwd-expire root;"
+</code></pre>
+
+<h3>14.5 Build and verify</h3>
+<pre><code># build host
+bitbake tkemp-counter tkemp-counter-load    # build the module + the load unit
+bitbake mchp-base-image                     # bake both into the rootfs image
+
+# on the board, after boot
+lsmod | grep tkemp                          # tkemp_counter is loaded
+ls /sys/bus/platform/devices/ | grep counter            # 60020000.tkemp-counter
+readlink /sys/bus/platform/devices/60020000.tkemp-counter/driver
+#   -> ../../../../bus/platform/drivers/tkemp-counter   (it is BOUND now)
+cat /sys/bus/platform/devices/60020000.tkemp-counter/counter   # live value
+cat /dev/tkemp-counter                     # one value, then EOF (exit 0)</code></pre>
+<div class="fact"><b>Verified on the board (Dec 26, 2026):</b> the module loads, the device binds (the <code>driver</code> symlink is present, unlike the overlay-only state), <code>/dev/tkemp-counter</code> prints one value and exits 0, and the sysfs <code>counter</code> attribute tracks the 1 Hz hardware (830 &rarr; 832 over two seconds).</div>
+
+<h3>14.6 The fast iteration loop: hot-swap the module</h3>
+<p>Re-flashing the whole rootfs to test a driver change is slow. Build just the module, copy the <code>.ko</code> to the board, and swap it live:</p>
+<pre><code># build host
+bitbake tkemp-counter
+scp .../work/*/tkemp-counter/1.0/tkemp-counter.ko root@192.168.1.233:/tmp/
+
+# board — back up first, then swap
+cp /lib/modules/&lt;kernelver&gt;/updates/tkemp-counter.ko /tmp/tkemp-counter.ko.bak
+rmmod tkemp_counter
+cp /tmp/tkemp-counter.ko /lib/modules/&lt;kernelver&gt;/updates/tkemp-counter.ko
+modprobe tkemp-counter</code></pre>
+<p>Two caveats. This survives a <code>reboot</code> (it is written into the rootfs) but <b>not</b> a rootfs re-flash — re-run 14.4/14.5 to bake it in for good. And a green build is not proof the artifact is fresh: packaging <i>strips</i> the <code>.ko</code> (raw 12656 B &rarr; packaged 12120 B) and sstate can reuse an old rootfs, so verify the <i>content</i> (e.g. <code>strings</code> the built <code>.ko</code> for a symbol you just added), not its size or the build's exit code.</p>
+
+<h3>14.7 Introspect sysfs on the live board</h3>
+<p>The four-step method from <a href="ch07-linux-side.html#driver-sysfs">Ch 7</a>, as commands:</p>
+<pre><code>ls /sys/bus/platform/devices/ | grep -i counter         # 1. locate the device
+ls -l /sys/bus/platform/devices/60020000.tkemp-counter/  # 2. list with file types
+find /sys/bus/platform/devices/60020000.tkemp-counter/ -maxdepth 1 -type f  # 3. real attributes
+cat /sys/bus/platform/devices/60020000.tkemp-counter/counter   # 4. read it</code></pre>
+
+<div class="check"><b>Check:</b> after boot, <code>lsmod</code> lists <code>tkemp_counter</code>, the device directory has a <code>driver</code> symlink pointing at <code>tkemp-counter</code> (it is <b>bound</b>), and <code>cat .../counter</code> returns a number that increments about 1 Hz. <code>cat /dev/tkemp-counter</code> prints one value and exits 0 (the EOF fix).</div>
+
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
 <table>
@@ -1238,6 +1611,7 @@ A second boot shows <code>applied=2046ff...</code> and the same <code>want</code
 <tr><td>Change the build flow</td><td><code>scripts/build_fpga.sh</code>; the checks in step 6; the change log below</td><td>The script is the executable documentation of the flow.</td></tr>
 <tr><td>Change the initramfs <code>/init</code></td><td><code>bitbake tkemp-initramfs</code>, then Step 13.6 (copy <code>fitImage</code> to p1); the <code>file-checksums</code> line in the recipe makes the rebuild notice the edit</td><td>The initramfs travels inside the kernel in <code>fitImage</code> — nothing on p3 changes</td></tr>
 <tr><td>Rebuild the rootfs image</td><td>re-run Step 13.5 line 3 (<code>rootfs.ext4.sha256</code>)</td><td><code>rootfs.ext4</code> is a symlink, the new image is served automatically; the sidecar hash and the board's marker are what detect the change</td></tr>
+<tr><td>Change the driver source (<code>tkemp-counter.c</code>)</td><td>rebuild the module (<code>bitbake tkemp-counter</code>); if the <code>compatible</code> string changes, the overlay node and the <code>of_device_id</code> table must change together; a new ioctl needs a userspace caller</td><td>The match table and the device tree are two copies of the same string; the module and the image are two artifacts that can drift (Step 14.6)</td></tr>
 </table>
 
 <h2 id="changelog">Change log</h2>
@@ -1251,6 +1625,7 @@ A second boot shows <code>applied=2046ff...</code> and the same <code>want</code
 <tr><td>2026-12-24</td><td>—</td><td><b>Step 7 audit:</b> re-verified every listing line against <code>scripts/flash_board.sh</code> on <code>counter-peripheral</code> (blob identical to the pinned <code>ac33d0b</code>) — code cells were already byte-accurate, but the note column for lines 10–16 was shifted one row down (each note described the line below it; line 16's note was empty). Realigned, and corrected the check box: the script exits 1 on any missing <code>PROGRAM PASSED</code>, so the old "failure even if the script exited 0" claim was wrong.</td></tr>
 <tr><td>2026-12-25</td><td>—</td><td>Added <b>Step 13 — In-place rootfs update: embedded initramfs + HTTP server</b>: the initramfs recipe + <code>/init</code> + kernel bbappend, build and artifact checks, the HTTP update server, writing <code>fitImage</code> to p1, post-boot checks, rollback. Also flipped <b>Step 12.4</b>'s box to verified (counter-overlay.service <code>active (exited)</code>, <code>tkemp-counter@60020000</code> in the live tree). Theory in <a href="ch07-linux-side.html#boot-chain">Ch 7, "The boot chain"</a>.</td></tr>
 <tr><td>2026-12-25</td><td>—</td><td>Step 12.2's <code>mchp-base-image.bbappend</code> listing brought up to date with the file on the build machine (the <code>EXTRA_USERS_PARAMS:remove</code> cancellation + its comment); Step 12.3's check gained the <code>etc/shadow</code> line. Theory (local.conf, <code>debug-tweaks</code>, the <code>passwd-expire</code> landmine) in <a href="ch07-linux-side.html#yocto-config">Ch 7, "Configuration: local.conf …"</a>.</td></tr>
+<tr><td>2026-12-26</td><td>—</td><td>Added <b>Step 14 — Write the driver: platform driver + char device + sysfs</b> (module recipe, driver source, boot-load unit, image inclusion, build/verify, the hot-swap iteration loop, sysfs introspection); maintenance map gained a driver row. Theory in <a href="ch07-linux-side.html#the-driver">Ch 7, "The platform driver"</a>.</td></tr>
 </table>
 
 <div class="nav">
