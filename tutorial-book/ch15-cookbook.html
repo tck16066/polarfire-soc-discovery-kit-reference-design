@@ -960,10 +960,261 @@ The enable symlink is created by <code>inherit systemd</code>: the class writes 
 <li>No further action — the node is there on every boot.</li>
 </ol>
 
-<div class="hyp"><b>Not yet executed — boot side.</b> The image contents were verified on the build machine (Dec 24); the on-board result below is expected, not yet observed (board was powered off):
+<div class="fact"><b>Verified on the board (Dec 25, 2026):</b> the unit is <code>active (exited)</code> (enabled, preset: enabled), the live tree has <code>tkemp-counter@60020000</code>, and <code>/sys/bus/platform/devices/</code> has <code>60020000.tkemp-counter</code>.
 <pre><code>systemctl status counter-overlay.service        # active (exited)
 ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
-# expected: tkemp-counter@60020000</code></pre></div>
+# tkemp-counter@60020000
+ls /sys/bus/platform/devices/ | grep 60020000
+# 60020000.tkemp-counter</code></pre></div>
+
+<h2 id="step-update">Step 13 — In-place rootfs update: embedded initramfs + HTTP server</h2>
+<p class="goal">Goal: at boot the board asks an HTTP server for a new rootfs image; if one answers, it downloads it, verifies its sha256, writes it to <code>/dev/mmcblk0p3</code>, resizes the filesystem and boots it — no A/B partitions, no console. Theory: <a href="ch07-linux-side.html#boot-chain">Ch 7, "The boot chain: initramfs and in-place OS updates"</a>.</p>
+
+<p>The mechanism is one <b>initramfs embedded in the kernel</b>: three files in the layer, one <code>bitbake</code>, a small HTTP server on the build host, and a copy of the new <code>fitImage</code> onto p1.</p>
+
+<h3>13.1 The initramfs image recipe</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>mkdir -p ~/fpga/src/meta-tkemp/recipes-core/images/files</pre></td><td class="note">A new directory in your layer: the recipe and its <code>files/</code>.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>cat &gt; ~/fpga/src/meta-tkemp/recipes-core/images/tkemp-initramfs.bb &lt;&lt;'EOF'
+SUMMARY = "Minimal initramfs that hands over to the rootfs on /dev/mmcblk0p3"
+DESCRIPTION = "Busybox-only cpio initramfs with a /init; bundled inside the kernel \
+via INITRAMFS_IMAGE_BUNDLE rather than shipped as a separate image."
+LICENSE = "MIT"
+
+inherit core-image
+
+IMAGE_INSTALL = "busybox e2fsprogs-resize2fs"
+
+IMAGE_FSTYPES = "${INITRAMFS_FSTYPES}"
+INITRAMFS_MAXSIZE = "175000"
+
+# initramfs images carry no .rootfs suffix, so INITRAMFS_IMAGE_NAME matches
+# the deployed name: tkemp-initramfs-mpfs-disco-kit.cpio.gz
+IMAGE_NAME_SUFFIX = ""
+
+# This is not a real rootfs: no image features, no extra users.
+IMAGE_FEATURES = ""
+EXTRA_USERS_PARAMS = ""
+
+ROOTFS_POSTPROCESS_COMMAND += "tkemp_install_init; "
+tkemp_install_init() {
+    install -m 0755 ${THISDIR}/files/init ${IMAGE_ROOTFS}/init
+    install -d ${IMAGE_ROOTFS}/proc ${IMAGE_ROOTFS}/sys ${IMAGE_ROOTFS}/dev ${IMAGE_ROOTFS}/newroot
+}
+
+# track the init script so editing it triggers a rebuild
+do_rootfs[file-checksums] += "${THISDIR}/files/init:True"
+EOF</pre></td><td class="note">The initramfs image recipe. <code>IMAGE_INSTALL</code> = busybox (the shell and tools) plus <code>e2fsprogs-resize2fs</code> (busybox has no <code>resize2fs</code>). <code>IMAGE_FSTYPES</code> takes the initramfs format (<code>${INITRAMFS_FSTYPES}</code> &rarr; <code>cpio.gz</code>). <code>INITRAMFS_MAXSIZE</code> is the vendor's 170&nbsp;MB sanity cap. <code>IMAGE_NAME_SUFFIX = ""</code> makes the deployed file name (<code>tkemp-initramfs-mpfs-disco-kit.cpio.gz</code>) the one kernel.bbclass expects. <code>IMAGE_FEATURES = ""</code> and <code>EXTRA_USERS_PARAMS = ""</code>: an initramfs is not a real rootfs. <code>ROOTFS_POSTPROCESS_COMMAND</code> installs <code>files/init</code> as <code>/init</code> and makes the mount-point directories. The <code>do_rootfs[file-checksums]</code> line makes bitbake rebuild when <code>files/init</code> changes — without it the rebuild silently reuses the old cpio.</td></tr>
+</table>
+
+<h3>13.2 The <code>/init</code> script</h3>
+<p><code>recipes-core/images/files/init</code> is the whole program — write it once; later changes to the update behaviour are edits here.</p>
+<pre><code>#!/bin/sh
+#
+# tkemp initramfs /init  (phase 2)
+#
+# PID 1 from the initramfs bundled in the kernel image.
+#   1. mount pseudo filesystems, wait for the root partition
+#   2. best-effort update: if the update server answers, fetch
+#      rootfs.ext4 + its sha256, verify, dd it to /dev/mmcblk0p3 and
+#      resize2fs so the filesystem fills the partition again
+#   3. switch_root into /dev/mmcblk0p3 (/sbin/init)
+# Any update failure is non-fatal: boot whatever is on the card.
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+export PATH
+
+ROOTDEV=/dev/mmcblk0p3
+NEWROOT=/newroot
+SERVER=http://192.168.1.152:8081
+MARKER=/etc/tkemp-update.sha256
+
+log() { echo "tkemp-initramfs: $*" &gt; /dev/kmsg 2&gt;/dev/null; }
+
+mkdir -p /proc /sys /dev /newroot /tmp
+
+mount -t proc     proc     /proc  2&gt;/dev/null
+mount -t sysfs    sysfs    /sys   2&gt;/dev/null
+mount -t devtmpfs devtmpfs /dev   2&gt;/dev/null
+
+log "running"
+
+# MMC probing is asynchronous: wait for the root partition node.
+n=0
+while [ ! -b $ROOTDEV ] &amp;&amp; [ $n -lt 100 ]; do
+	usleep 100000
+	n=$((n + 1))
+done
+
+mount -t ext4 $ROOTDEV $NEWROOT || {
+	log "cannot mount $ROOTDEV -- dropping to shell"
+	exec /bin/sh
+}
+
+# ---- best-effort update ---------------------------------------------------
+# applied == sha256 of the image last written to the card (marker file on
+# the rootfs).  If the server offers the same image, skip the download.
+applied=$(cat $NEWROOT$MARKER 2&gt;/dev/null)
+log "applied=${applied:-none}"
+
+# The kernel calls the ethernet interface eth0; systemd/udev renames it to
+# end0 only after switch_root, so pick whatever non-virtual netdev exists.
+IFACE=""
+for d in /sys/class/net/*; do
+	name=${d##*/}
+	case "$name" in
+		lo|sit0) ;;
+		*) IFACE=$name ;;
+	esac
+done
+log "iface=${IFACE:-none}"
+
+if [ -n "$IFACE" ] &amp;&amp; ip link set $IFACE up 2&gt;/dev/null; then
+	log "$IFACE up"
+	# wait for the PHY to bring the link up
+	n=0
+	while [ "$(cat /sys/class/net/$IFACE/carrier 2&gt;/dev/null)" != "1" ] &amp;&amp; [ $n -lt 100 ]; do
+		usleep 100000
+		n=$((n + 1))
+	done
+	log "carrier=$(cat /sys/class/net/$IFACE/carrier 2&gt;/dev/null)"
+
+	udhcpc -i $IFACE -q -n -t 3 -T 2 -s /etc/udhcpc.d/50default 2&gt;/dev/null
+	log "udhcpc rc=$? addr=$(ip -4 addr show $IFACE 2&gt;/dev/null | awk '/inet /{print $2}' | tr '\n' ' ')"
+else
+	log "ip link set $IFACE failed"
+fi
+
+if wget -q -T 3 -O /tmp/rootfs.sha256 $SERVER/rootfs.ext4.sha256 2&gt;/dev/null; then
+	want=$(awk '{print $1}' /tmp/rootfs.sha256)
+	log "sha file ok want=$want"
+
+	if [ -n "$want" ] &amp;&amp; [ "$want" != "$applied" ]; then
+		log "fetching image"
+		if wget -q -T 30 -O /tmp/rootfs.ext4 $SERVER/rootfs.ext4 2&gt;/dev/null; then
+			got=$(sha256sum /tmp/rootfs.ext4 | awk '{print $1}')
+			log "got=$got"
+			if [ "$got" = "$want" ]; then
+				log "sha256 ok -- writing $ROOTDEV"
+				umount $NEWROOT
+				dd if=/tmp/rootfs.ext4 of=$ROOTDEV bs=1M 2&gt;/dev/null
+				sync
+				resize2fs $ROOTDEV
+				mount -t ext4 $ROOTDEV $NEWROOT || {
+					log "remount failed -- dropping to shell"
+					exec /bin/sh
+				}
+				echo "$want" &gt; $NEWROOT$MARKER
+				sync
+				log "update complete"
+			else
+				log "sha256 mismatch -- keeping existing rootfs"
+			fi
+		else
+			log "download failed -- keeping existing rootfs"
+		fi
+	fi
+else
+	log "no update server -- booting existing rootfs"
+fi
+
+# ---- hand over ------------------------------------------------------------
+mkdir -p $NEWROOT/proc $NEWROOT/sys $NEWROOT/dev
+mount --move /dev  $NEWROOT/dev
+mount --move /proc $NEWROOT/proc
+mount --move /sys  $NEWROOT/sys
+
+exec switch_root $NEWROOT /sbin/init</code></pre>
+<p><b>Shape:</b> mount proc/sys/devtmpfs &rarr; wait for <code>/dev/mmcblk0p3</code> &rarr; mount it at <code>/newroot</code> &rarr; find the netdev, wait for <code>carrier=1</code>, DHCP &rarr; fetch <code>rootfs.ext4.sha256</code>; if the server answered and the hash differs from the <code>applied</code> marker: fetch <code>rootfs.ext4</code> to <code>/tmp</code> (RAM), verify, <code>umount /newroot</code>, <code>dd</code>, <code>sync</code>, <code>resize2fs</code>, remount, write the marker &rarr; move proc/sys/dev into <code>/newroot</code> and <code>switch_root</code>. Every failure path (no interface, no DHCP, no server, bad sha) falls through to <code>switch_root</code> on the existing rootfs.</p>
+
+<h3>13.3 Bundle it into the kernel: the bbappend</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>cat &gt; ~/fpga/src/meta-tkemp/recipes-kernel/linux/linux-mchp_%.bbappend &lt;&lt;'EOF'
+# Bundle the tkemp update initramfs into the kernel itself.
+# INITRAMFS_IMAGE_BUNDLE=1 embeds the cpio in the kernel binary
+# (CONFIG_INITRAMFS_SOURCE), so the FIT image still carries exactly one kernel
+# and no separate ramdisk node.
+INITRAMFS_IMAGE = "tkemp-initramfs"
+INITRAMFS_IMAGE_BUNDLE = "1"
+EOF</pre></td><td class="note"><code>INITRAMFS_IMAGE</code> names the recipe above; <code>INITRAMFS_IMAGE_BUNDLE = 1</code> makes the kernel build unpack that image and rebuild the kernel with <code>CONFIG_INITRAMFS_SOURCE</code> pointing at it. The initramfs ends up <i>inside</i> the kernel binary — the FIT still has one kernel node and no ramdisk node.</td></tr>
+</table>
+
+<h3>13.4 Build and check the artifacts</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>cd ~/fpga/yocto/workspace/build</pre></td><td class="note">The build directory.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>. ../openembedded-core/oe-init-build-env .</pre></td><td class="note">Build environment.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>bitbake tkemp-initramfs</pre></td><td class="note">Builds the cpio.gz, the bundled kernel, and the FIT (the kernel recipe's <code>do_bundle_initramfs</code> / <code>do_assemble_fitimage_initramfs</code> tasks).</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>D=tmp-glibc/deploy/images/mpfs-disco-kit
+ls -laL $D/fitImage $D/tkemp-initramfs-mpfs-disco-kit.cpio.gz</pre></td><td class="note">The two artifacts: the FIT to put on p1 and the initramfs archive whose contents you can inspect.</td></tr>
+<tr><td class="n">5</td><td class="c"><pre>gzip -dc $D/tkemp-initramfs-mpfs-disco-kit.cpio.gz | cpio -t | grep -E '^(init|usr/sbin/resize2fs)$'</pre></td><td class="note">The archive has your <code>/init</code> and the real <code>resize2fs</code>.</td></tr>
+</table>
+<div class="check"><b>Check (verified Dec 25, 2026):</b> the FIT carries one kernel node, grown by the initramfs, and no ramdisk node:
+<pre><code>$ ls -laL $D/fitImage $D/tkemp-initramfs-mpfs-disco-kit.cpio.gz
+-rw-r--r-- ... 9320756 ... fitImage
+-rw-r--r-- ... 3163824 ... tkemp-initramfs-mpfs-disco-kit.cpio.gz
+
+$ mkimage -l $D/fitImage | grep -E 'kernel-1|Data Size'
+ Image 0 (kernel-1)
+  Data Size:    9294746 Bytes = 9076.90 KiB = 8.86 MiB   # was 6.18 MiB without the initramfs</code></pre>
+<code>mkimage</code> is in the u-boot recipe's native sysroot (<code>tmp-glibc/work/*/u-boot-mchp/*/recipe-sysroot-native/usr/bin/mkimage</code>).</div>
+
+<h3>13.5 Serve the rootfs on the build host</h3>
+<p>One directory, one symlink, a sha256 sidecar and a web server. The board fetches from <code>http://192.168.1.152:8081/</code> (the <code>SERVER</code> constant at the top of <code>/init</code>).</p>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>mkdir -p ~/fpga/update-serve; cd ~/fpga/update-serve</pre></td><td class="note">The server's document root.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>ln -sf /home/tckemp/fpga/yocto/workspace/build/tmp-glibc/deploy/images/mpfs-disco-kit/mchp-base-image-mpfs-disco-kit.rootfs.ext4 rootfs.ext4</pre></td><td class="note">The served payload is a symlink to the deploy output: rebuild the rootfs and the server serves the new file under the same name. <code>python3 -m http.server</code> follows symlinks.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>sha256sum rootfs.ext4 | awk '{print $1"  rootfs.ext4"}' &gt; rootfs.ext4.sha256</pre></td><td class="note">The sidecar the board fetches first — a shasum line, hash first. Regenerate it every time the rootfs image is rebuilt.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>setsid -f python3 -m http.server 8081 --bind 0.0.0.0 &gt;&gt; http.log 2&gt;&amp;1 &lt; /dev/null</pre></td><td class="note">The HTTP server, detached from the SSH session (<code>setsid -f</code>) so it survives the logout. Stop it with <code>pkill -f "http.server 8081"</code> — quoted, so the pattern does not match your own SSH command line.</td></tr>
+</table>
+<div class="check"><b>Check:</b> <code>ss -tln | grep 8081</code> shows the port; <code>curl -s http://127.0.0.1:8081/rootfs.ext4.sha256</code> returns the hash; from the board <code>wget -q -O - http://192.168.1.152:8081/rootfs.ext4.sha256</code> returns the same line.</div>
+
+<h3>13.6 Write the new <code>fitImage</code> to p1</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>ssh root@192.168.1.233 'mkdir -p /mnt/p1; mount /dev/mmcblk0p1 /mnt/p1'</pre></td><td class="note">Mount the boot partition on the running board.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>scp ~/fpga/yocto/workspace/build/tmp-glibc/deploy/images/mpfs-disco-kit/fitImage root@192.168.1.233:/mnt/p1/fitImage.new</pre></td><td class="note">Copy under a temporary name — never over the live <code>fitImage</code>.</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>ssh root@192.168.1.233 'sha256sum /mnt/p1/fitImage.new'</pre></td><td class="note">Must equal <code>sha256sum</code> of the deploy <code>fitImage</code> before anything is replaced.</td></tr>
+<tr><td class="n">4</td><td class="c"><pre>ssh root@192.168.1.233 'mv /mnt/p1/fitImage.new /mnt/p1/fitImage &amp;&amp; sync &amp;&amp; umount /mnt/p1 &amp;&amp; sync &amp;&amp; reboot'</pre></td><td class="note">Swap, flush, unmount, reboot. <b>Do not write to the board's serial console while it boots</b> — a byte on the UART interrupts U-Boot's autoboot and leaves the board at the <code>=&gt;</code> prompt (Ch 7, trap 5). Reading the console is fine.</td></tr>
+</table>
+
+<h3>13.7 Check after the boot</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>ssh root@192.168.1.233 'dmesg | grep tkemp-initramfs'</pre></td><td class="note">The initramfs's own progress log (written to <code>/dev/kmsg</code>).</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>ssh root@192.168.1.233 'cat /etc/tkemp-update.sha256; df -h /'</pre></td><td class="note">The marker on the new rootfs, and the resized filesystem.</td></tr>
+</table>
+<div class="check"><b>Check (verified Dec 25, 2026):</b> a full update run:
+<pre><code>[    1.878256] tkemp-initramfs: running
+[    2.066555] tkemp-initramfs: applied=none
+[    2.071273] tkemp-initramfs: iface=eth0
+[    2.120161] tkemp-initramfs: eth0 up
+[    5.187302] tkemp-initramfs: carrier=1
+[    6.398479] tkemp-initramfs: udhcpc rc=0 addr=192.168.1.233/24
+[    6.440742] tkemp-initramfs: sha file ok want=2046ff7031b1...
+[    6.451116] tkemp-initramfs: fetching image
+[   87.847733] tkemp-initramfs: got=2046ff7031b1...
+[   87.857108] tkemp-initramfs: sha256 ok -- writing /dev/mmcblk0p3
+[  102.297327] tkemp-initramfs: update complete
+$ cat /etc/tkemp-update.sha256
+2046ff7031b143f1c38c7413d29ccb684b3c2e382242cb84a3d0c1a5ae9f4558
+$ df -h /
+/dev/mmcblk0p3   27G  250M   25G   1% /</code></pre>
+A second boot shows <code>applied=2046ff...</code> and the same <code>want</code>, no "fetching image" line, and boots in ~25&nbsp;s.</div>
+
+<h3>13.8 Roll back, and recovery</h3>
+<table class="lines"><tr><th>Line</th><th>Command</th><th>What it does</th></tr>
+<tr><td class="n">1</td><td class="c"><pre>ls ~/fpga/backup/fitimage-20261119/</pre></td><td class="note">The original <code>fitImage</code> (sha256 <code>40e8bf64&hellip;</code>) plus the p1 backup files.</td></tr>
+<tr><td class="n">2</td><td class="c"><pre>scp ~/fpga/backup/fitimage-20261119/fitImage root@192.168.1.233:/mnt/p1/fitImage.old</pre></td><td class="note">Copy it back under a temp name (p1 mounted as in 13.6, line 1).</td></tr>
+<tr><td class="n">3</td><td class="c"><pre>ssh root@192.168.1.233 'mv /mnt/p1/fitImage.old /mnt/p1/fitImage &amp;&amp; sync &amp;&amp; umount /mnt/p1 &amp;&amp; reboot'</pre></td><td class="note">Restores the pre-update boot (kernel without the initramfs).</td></tr>
+</table>
+<p>When p1 itself is the problem: U-Boot can pull a <code>fitImage</code> over TFTP from <code>~/fpga/tftp-root</code> on <code>192.168.1.152</code> (UDP 69) — verified end-to-end on this board earlier. The update path itself never writes p1.</p>
+
+<h3>13.9 What happens at every boot</h3>
+<ol>
+<li>U-Boot loads <code>fitImage</code> from p1 &rarr; the kernel (with the initramfs inside) starts.</li>
+<li>the kernel runs the initramfs's <code>/init</code> as PID 1: mount proc/sys/dev &rarr; mount <code>mmcblk0p3</code> at <code>/newroot</code>.</li>
+<li>interface up &rarr; wait for carrier &rarr; <code>udhcpc</code> &rarr; fetch <code>rootfs.ext4.sha256</code>: no answer within the timeout &rarr; step 5.</li>
+<li>hash differs from <code>/etc/tkemp-update.sha256</code> &rarr; download, verify, <code>dd</code>, <code>resize2fs</code>, remount, write the marker. Any failure &rarr; step 5 unchanged.</li>
+<li><code>switch_root /newroot /sbin/init</code> &rarr; systemd.</li>
+</ol>
 
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
@@ -976,6 +1227,8 @@ ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
 <tr><td>Change data width (32 ↔ 64)</td><td>RTL port widths; the interconnect <code>SLAVEn_DATA_WIDTH</code>; burst byte counts in tests</td><td>A width mismatch either fails to build or silently truncates.</td></tr>
 <tr><td>Stage 3: DIP-switch gating</td><td>Write FSM (<code>BRESP</code> path); add a status register bit; driver error handling; a new test</td><td>Hardware-enforced permission is the point; the driver must surface it (never assume <code>writel()</code> returns an errno).</td></tr>
 <tr><td>Change the build flow</td><td><code>scripts/build_fpga.sh</code>; the checks in step 6; the change log below</td><td>The script is the executable documentation of the flow.</td></tr>
+<tr><td>Change the initramfs <code>/init</code></td><td><code>bitbake tkemp-initramfs</code>, then Step 13.6 (copy <code>fitImage</code> to p1); the <code>file-checksums</code> line in the recipe makes the rebuild notice the edit</td><td>The initramfs travels inside the kernel in <code>fitImage</code> — nothing on p3 changes</td></tr>
+<tr><td>Rebuild the rootfs image</td><td>re-run Step 13.5 line 3 (<code>rootfs.ext4.sha256</code>)</td><td><code>rootfs.ext4</code> is a symlink, the new image is served automatically; the sidecar hash and the board's marker are what detect the change</td></tr>
 </table>
 
 <h2 id="changelog">Change log</h2>
@@ -987,6 +1240,7 @@ ls /proc/device-tree/fabric-bus@40000000/ | grep tkemp-counter
 <tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 11</b>: the custom layer is its own git repository outside the vendor workspace (<code>~/fpga/src/meta-tkemp</code>), registered by absolute path with <code>bitbake-layers add-layer</code>. The overlay source has one home — <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts</code>. The <code>.bbappend</code> enables Microchip's <code>dt-overlay-mchp</code> recipe for <code>mpfs-disco-kit</code> (<code>COMPATIBLE_MACHINE</code>, <code>DT_MACHINE</code>, <code>DT_FILES_PATH</code>) and uses the standard <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> idiom (verified with <code>bitbake -e</code>). <b>Step 12</b> verifies the deployed <code>.dtbo</code> and records what remains untested (image inclusion, U-Boot load). Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
 <tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 12 — Apply the overlay at boot: rootfs + configfs + systemd</b>. Adds a <code>counter-overlay</code> recipe (installs <code>/boot/overlays/counter_overlay.dtbo</code> from the Step 11 deploy output + a <code>counter-overlay.service</code> unit via <code>inherit systemd</code>) and an <code>mchp-base-image.bbappend</code> adding it to <code>IMAGE_INSTALL</code>. Verified: rootfs contains the dtbo, the unit, and its enabled symlink. Note added: <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> in the Discovery Kit machine config beats <code>:append</code>. Ch 7 rewritten around the three routes (base DTB patch / U-Boot <code>fdt apply</code> / kernel configfs).</td></tr>
 <tr><td>2026-12-24</td><td>—</td><td><b>Step 7 audit:</b> re-verified every listing line against <code>scripts/flash_board.sh</code> on <code>counter-peripheral</code> (blob identical to the pinned <code>ac33d0b</code>) — code cells were already byte-accurate, but the note column for lines 10–16 was shifted one row down (each note described the line below it; line 16's note was empty). Realigned, and corrected the check box: the script exits 1 on any missing <code>PROGRAM PASSED</code>, so the old "failure even if the script exited 0" claim was wrong.</td></tr>
+<tr><td>2026-12-25</td><td>—</td><td>Added <b>Step 13 — In-place rootfs update: embedded initramfs + HTTP server</b>: the initramfs recipe + <code>/init</code> + kernel bbappend, build and artifact checks, the HTTP update server, writing <code>fitImage</code> to p1, post-boot checks, rollback. Also flipped <b>Step 12.4</b>'s box to verified (counter-overlay.service <code>active (exited)</code>, <code>tkemp-counter@60020000</code> in the live tree). Theory in <a href="ch07-linux-side.html#boot-chain">Ch 7, "The boot chain"</a>.</td></tr>
 </table>
 
 <div class="nav">

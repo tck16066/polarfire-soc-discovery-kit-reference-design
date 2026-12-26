@@ -599,6 +599,46 @@ dl{margin:0}
 <div class="see-also">See also: <a href="#platform-driver">platform driver</a>, <a href="ch12-ip-reality-platform-bus.html#binding">Chapter 12</a></div>
 </div>
 
+<div class="term" id="initramfs">
+<h3>initramfs</h3>
+<dl>
+<dt>What it is</dt><dd>A small filesystem archive (<code>cpio.gz</code> — a simple archive in one compressed stream) that the kernel can unpack into RAM at boot and run <code>/init</code> from, before any real root filesystem is mounted. Here it is <b>embedded in the kernel binary</b> (<code>CONFIG_INITRAMFS_SOURCE</code>; in Yocto <code>INITRAMFS_IMAGE</code> + <code>INITRAMFS_IMAGE_BUNDLE = 1</code>) and holds busybox plus the update script.</dd>
+<dt>What it does</dt><dd>Gives the kernel a real user space early: mount what is needed, do the network update, then <code>switch_root</code> into the real root. The kernel logs <code>Run /init as init process</code> when it runs the initramfs's <code>/init</code>.</dd>
+<dt>Where it appears</dt><dd>Inside the <code>fitImage</code>'s kernel node (there is no separate ramdisk node); the script is <code>recipes-core/images/files/init</code> in <code>meta-tkemp</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#switch-root">switch_root</a>, <a href="#busybox">busybox</a>, <a href="ch07-linux-side.html#boot-chain">Chapter 7, "The boot chain"</a></div>
+</div>
+
+<div class="term" id="switch-root">
+<h3>switch_root</h3>
+<dl>
+<dt>What it is</dt><dd>A busybox applet that hands the system over from the initramfs to the real root filesystem.</dd>
+<dt>What it does</dt><dd>Makes the mounted root (here <code>/newroot</code>) the new <code>/</code> with a mount move, deletes the initramfs's files (freeing the RAM), and executes <code>/sbin/init</code> as PID 1 — systemd on this image. A failed update never reaches it with a written disk: <code>/init</code> still calls <code>switch_root</code> on the existing rootfs.</dd>
+<dt>Where it appears</dt><dd>Last line of <code>meta-tkemp/recipes-core/images/files/init</code>: <code>exec switch_root /newroot /sbin/init</code>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#initramfs">initramfs</a>, <a href="ch07-linux-side.html#boot-chain">Chapter 7, "The boot chain"</a></div>
+</div>
+
+<div class="term" id="busybox">
+<h3>busybox</h3>
+<dl>
+<dt>What it is</dt><dd>One small binary that answers to many names — <code>sh</code>, <code>mount</code>, <code>dd</code>, <code>wget</code>, <code>udhcpc</code>, <code>sha256sum</code>, <code>switch_root</code> and ~170 more — each reachable by a symlink to it.</dd>
+<dt>What it does</dt><dd>Makes a minimal user space fit in a couple of megabytes, which is what lets an initramfs carry a shell, a DHCP client, an HTTP client and <code>dd</code>. What it does <i>not</i> have matters too: no <code>resize2fs</code> — that comes from <code>e2fsprogs-resize2fs</code>, added to the initramfs image.</dd>
+<dt>Where it appears</dt><dd>Both the rootfs and the initramfs; the applet list is <code>busybox.links.nosuid</code> in the build tree.</dd>
+</dl>
+<div class="see-also">See also: <a href="#initramfs">initramfs</a></div>
+</div>
+
+<div class="term" id="ab-update">
+<h3>A/B update</h3>
+<dl>
+<dt>What it is</dt><dd>An update scheme with two root filesystem slots (A and B): the running system writes the new image to the inactive slot, marks it good once it boots, then flips the boot target; a bad slot is simply not chosen.</dd>
+<dt>What it does</dt><dd>Turns an OS update into an atomic choice — the usual answer (RAUC, Mender, SWUpdate). This board has one rootfs partition, so the update is instead done from the initramfs (download &rarr; verify &rarr; <code>dd</code> &rarr; <code>resize2fs</code> &rarr; <code>switch_root</code>), which is not on the partition being written.</dd>
+<dt>Where it appears</dt><dd>Concept only (not used here): <a href="ch07-linux-side.html#update-without-ab">Chapter 7, "Why: updating the rootfs without an A/B scheme"</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#initramfs">initramfs</a>, <a href="ch15-cookbook.html#step-update">Chapter 15, Step 13</a></div>
+</div>
+
 <footer style="margin-top:3rem">
 <p><a href="index.html">← Back to index</a></p>
 </footer>

@@ -360,6 +360,8 @@ ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.tkemp-counter
 rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
 <p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch12-ip-reality-platform-bus.html#binding">Ch 12, "How the match actually happens"</a>.</p>
 
+<p><b>Kernel-side changes are a third kind.</b> A new kernel, a rebuilt base DTB or an embedded initramfs all travel as the single <code>fitImage</code> on p1: copy the new file over (to a temp name, check its <code>sha256</code>, <code>mv</code>, <code>sync</code>, reboot) and U-Boot loads it. <a href="ch15-cookbook.html#step-update">Ch 15, Step 13</a> and <a href="#boot-chain">"The boot chain"</a> below.</p>
+
 <h3 id="compile-overlay">Compiling the overlay: the command, the trap, and the warnings</h3>
 <p>The recipe's one-line <code>dtc</code> call deserves its own section, because two things surprise everyone who runs it: a <b>label trap</b> that stops the compile cold, and a <b>warning wall</b> that appears even when everything is correct. Both were hit and resolved on this project on Dec 19, 2026.</p>
 
@@ -444,6 +446,104 @@ Relying on default #size-cells value</code></pre>
 <h2>Build/flash pipeline (now exercised end to end)</h2>
 <p>As of Dec 13 the whole pipeline has been run and the counter observed from Linux: edit the Libero design (Tcl scripts) &rarr; <b>fresh</b> project generation &rarr; synthesize &rarr; place-and-route &rarr; export a programming <code>.job</code> &rarr; flash with FPExpress on the thinkpad &rarr; the board reboots into the new design &rarr; read registers with <code>devmem2</code> (or later, the driver). Two traps that cost days &mdash; a silently re-used project and a forgotten HDL import &mdash; are documented in <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch&nbsp;11</a>.</p>
 
+<h2 id="boot-chain">The boot chain: initramfs and in-place OS updates</h2>
+<p>Everything so far took one step for granted: after U-Boot runs <code>bootm go</code>, the kernel finds a root filesystem and starts <code>/sbin/init</code>. This section fills that gap: what an <b>initramfs</b> is, why this project embeds one in the kernel, and how the board replaces its whole root filesystem without an A/B partition scheme.</p>
+
+<h3 id="what-is-initramfs">What an initramfs is</h3>
+<p>An <b>initramfs</b> (init RAM filesystem) is a small filesystem packed in one compressed archive &mdash; a <code>cpio</code> archive (a plain archive format, simpler than tar: a stream of files) &mdash; holding just enough user space to run a program. The tools come from <b>busybox</b>: one binary that answers to many names (<code>sh</code>, <code>mount</code>, <code>dd</code>, <code>wget</code>, <code>udhcpc</code>, <code>switch_root</code> &hellip;), so the whole user space fits in a couple of megabytes.</p>
+<p>The kernel can be given an initramfs two ways: as a separate file the bootloader loads beside the kernel, or <b>embedded in the kernel image itself</b>. This project embeds it: the kernel is built with <code>CONFIG_INITRAMFS_SOURCE</code> pointing at the archive, so the kernel binary carries the 3.2&nbsp;MB <code>cpio.gz</code> inside it (measured: the kernel node in the FIT grew from 6.18&nbsp;MiB to 8.86&nbsp;MiB).</p>
+<p>At boot the kernel:</p>
+<ol>
+<li>unpacks the archive into a RAM-backed filesystem &mdash; the <b>rootfs</b> the kernel always creates in memory;</li>
+<li>looks for <code>/init</code> in it and, if found, executes it as <b>PID 1</b> &mdash; the first user-space process;</li>
+<li>if there is no initramfs (no <code>/init</code>), falls back to the old path: mount the partition named by <code>root=</code> and execute its <code>/sbin/init</code>.</li>
+</ol>
+<p>An initramfs is a <b>bootstrap program</b>: a real user space, with real tools, running before the real root filesystem exists &mdash; so it can do what the kernel cannot (here: DHCP, HTTP, and writing a disk image). It ends its work with <code>switch_root</code>: the real root is mounted at <code>/newroot</code>, then</p>
+<pre><code>exec switch_root /newroot /sbin/init</code></pre>
+<p><code>switch_root</code> makes <code>/newroot</code> the new <code>/</code> (a mount move), deletes the initramfs's files to give the RAM back, and executes <code>/sbin/init</code> &mdash; systemd on this image &mdash; as PID 1.</p>
+
+<h3 id="initramfs-in-yocto">How it is wired in Yocto</h3>
+<p>Two variables in a kernel bbappend (<code>recipes-kernel/linux/linux-mchp_%.bbappend</code> in the custom layer):</p>
+<pre><code>INITRAMFS_IMAGE = "tkemp-initramfs"
+INITRAMFS_IMAGE_BUNDLE = "1"</code></pre>
+<ul>
+<li><code>INITRAMFS_IMAGE</code> names an image recipe &mdash; a <code>core-image</code> like any other, with <code>IMAGE_INSTALL = "busybox e2fsprogs-resize2fs"</code> &mdash; that produces the <code>cpio.gz</code>.</li>
+<li><code>INITRAMFS_IMAGE_BUNDLE = "1"</code> tells the kernel build to unpack that archive, point <code>CONFIG_INITRAMFS_SOURCE</code> at it and <b>rebuild the kernel with the archive embedded</b>. That is why the FIT image still has exactly one kernel node and no ramdisk node: the initramfs rides inside the kernel binary. (The recipe and the commands are <a href="ch15-cookbook.html#step-update">Ch 15, Step 13</a>.)</li>
+</ul>
+
+<h3 id="initramfs-proof">Proving it ran</h3>
+<p>The kernel prints <b>nothing</b> about unpacking a built-in initramfs: the "Unpacking initramfs&hellip;" message in <code>init/initramfs.c</code> belongs to the external-initrd path; the built-in one (<code>populate_rootfs()</code>) is silent. The one line to grep is the program the kernel made PID 1:</p>
+<pre><code>$ dmesg | grep "Run /init as init process"
+[    1.841101] Run /init as init process</code></pre>
+<p>Before the initramfs existed, that line named the real init instead. What the script itself does is invisible unless it says so &mdash; this <code>/init</code> writes its progress to <code>/dev/kmsg</code> (writing there appends to the kernel log), so <code>dmesg | grep tkemp-initramfs</code> shows each step:</p>
+<pre><code>[    1.878256] tkemp-initramfs: running
+[    2.066555] tkemp-initramfs: applied=none
+[    2.071273] tkemp-initramfs: iface=eth0
+[    2.120161] tkemp-initramfs: eth0 up</code></pre>
+<p><b>Build it in two phases.</b> The first version of <code>/init</code> did nothing but mount <code>/dev/mmcblk0p3</code> and <code>switch_root</code>: one boot, one dmesg line, and embed-plus-handover was proved. Only then was the update logic added. A mechanism that boots is much easier to debug when its first version does nothing else.</p>
+
+<h3 id="update-without-ab">Why: updating the rootfs without an A/B scheme</h3>
+<p>The card has two partitions that matter: <b>p1</b> (vfat, boot: <code>boot.scr</code>, <code>fitImage</code>, <code>uboot.env</code>) and <b>p3</b> (ext4, the root filesystem, ~28&nbsp;GiB). Replacing the OS means writing a 366&nbsp;MB image over the filesystem the board is running from &mdash; if the write stops halfway, p3 is neither old nor new, and nothing boots.</p>
+<p>What real products do is <b>A/B</b> (RAUC, Mender, SWUpdate &hellip;): two rootfs partitions; the running system writes the new image into the <i>inactive</i> one, marks it good once it has booted, then flips the default. A new slot that fails to boot is simply not selected.</p>
+<p>This board has one rootfs partition. The variant that fits: <b>let the initramfs do the write</b>. The initramfs lives in the kernel on p1, so it runs no matter what happened to p3. The whole update is a boot-time routine:</p>
+<ol>
+<li>boot &rarr; the kernel runs <code>/init</code> from the embedded initramfs;</li>
+<li><code>/init</code> asks: does the update server answer? (one small file, a couple of seconds' timeout &mdash; no server means "normal boot");</li>
+<li>if yes: download the rootfs image <b>to RAM</b>, fetch its <code>sha256</code> (a hash &mdash; a fingerprint of the file's bytes), verify it, and only then <code>dd</code> (raw block copy) the image to <code>/dev/mmcblk0p3</code>, and <code>resize2fs</code> the filesystem to fill the partition again;</li>
+<li><code>switch_root</code> into p3 &mdash; the new rootfs, or the existing one if nothing was done.</li>
+</ol>
+<div class="fact"><b>The safety property is the order: download &rarr; verify &rarr; write.</b> <code>/init</code> never touches the block device until the image in RAM matches the published <code>sha256</code>. A truncated, corrupted or stale download fails the check and the existing rootfs boots untouched. The other properties: no second rootfs partition, no bootloader state, and the update code cannot be damaged by what it updates (it is not on p3).</div>
+
+<h3 id="update-traps">What the first attempts got wrong</h3>
+<p>Five traps, each costing a build or a boot, each a general lesson.</p>
+
+<h4>1. The network interface has a different name before systemd runs</h4>
+<p>In the initramfs there is no udev. The kernel calls the ethernet interface <code>eth0</code> (dmesg: <code>macb 20110000.ethernet eth0: Cadence GEM ...</code>); udev renames it to <code>end0</code> at 6.5&nbsp;s &mdash; after <code>switch_root</code> (dmesg: <code>macb ... end0: renamed from eth0</code>). The first <code>/init</code> hard-coded <code>end0</code> &mdash; the name learned from the running system &mdash; and its <code>ip link set end0 up</code> at 2.09&nbsp;s failed: no such interface yet. Fix: discover the interface in the initramfs (here, the one non-virtual entry in <code>/sys/class/net/</code>) instead of trusting a name that only exists after boot.</p>
+
+<h4>2. "up" is not "linked"</h4>
+<p><code>ip link set eth0 up</code> only enables the interface; the PHY must still negotiate the link with the switch, which takes a couple of seconds (5.2&nbsp;s measured from boot in the initramfs). DHCP started straight after <code>up</code> fails &mdash; no carrier, no lease. Wait for <code>/sys/class/net/&lt;if&gt;/carrier</code> to read <code>1</code>, then run <code>udhcpc</code>.</p>
+
+<h4>3. Busybox has no <code>resize2fs</code></h4>
+<p>The <code>dd</code> puts a 366&nbsp;MB filesystem into a 28&nbsp;GiB partition; without growing it the board would live on 366&nbsp;MB. Busybox's applet list has no <code>resize2fs</code>, so the initramfs carries the real one: <code>IMAGE_INSTALL = "busybox e2fsprogs-resize2fs"</code>. Its shared libraries come along automatically as package dependencies.</p>
+
+<h4>4. Editing <code>/init</code> did not trigger a rebuild</h4>
+<p>Bitbake hashes a recipe and the inputs it knows. A path that appears only inside a shell function body (<code>install -m 0755 ${THISDIR}/files/init</code> in a <code>ROOTFS_POSTPROCESS_COMMAND</code>) is not one of them: the rebuild reported "2151 tasks, 2151 didn't need to be rerun" and shipped the <i>old</i> <code>/init</code>. Declare the dependency:</p>
+<pre><code>do_rootfs[file-checksums] += "${THISDIR}/files/init:True"</code></pre>
+<p>Same class of mistake as a stale object file: the build tool's dependency graph is what you declared, nothing more.</p>
+
+<h4>5. The board that "did not come back": U-Boot autoboot vs. the console UART</h4>
+<p>After the new FIT was on p1 the board was rebooted over SSH and never answered again &mdash; it had not crashed. <b>U-Boot's autoboot is interrupted by any byte arriving on the console UART</b> while it counts down. Bytes had been written to the board's serial console (a stray newline "to wake the console"), so U-Boot stopped counting, dropped to its <code>=&gt;</code> prompt and waited for a human. No kernel, no network &mdash; the board looks dead.</p>
+<div class="fact"><b>Read the console, never write it while the board is booting.</b> A boot capture may <code>cat</code> the tty for as long as it likes; one <code>printf</code> into it is enough to wedge the boot. A power cycle clears it.</div>
+
+<h3 id="update-marker">The idempotence marker</h3>
+<p>The update server is started by hand on the build host and left running. With no memory of what was written, every later boot would re-download and re-write the same image (~1&nbsp;min 40&nbsp;s per boot). After a successful write <code>/init</code> stores the verified hash in <code>/etc/tkemp-update.sha256</code> on the new rootfs. On the next boot <code>want == applied</code> and the download is skipped. A different image (new <code>sha256</code>) compares unequal and updates &mdash; the hash is the trigger.</p>
+
+<h3 id="update-measured">Measured on the board</h3>
+<pre><code> 1.84 s  kernel   Run /init as init process
+ 1.88 s  /init    running
+ 2.05 s  /init    applied=none                 &lt;-- no marker yet
+ 2.06 s  /init    iface=eth0
+ 2.12 s  /init    eth0 up
+ 5.19 s  /init    carrier=1
+ 6.40 s  /init    udhcpc rc=0 addr=192.168.1.233/24
+ 6.44 s  /init    sha file ok want=2046ff70&hellip;
+ 6.45 s  /init    fetching image
+87.85 s  /init    got=2046ff70&hellip;                  (365.9 MB in 81 s)
+87.86 s  /init    sha256 ok -- writing /dev/mmcblk0p3
+102.3 s  /init    update complete                 (dd + sync + resize2fs)</code></pre>
+<p>A boot without an update (no server, or the marker matches) adds ~5&nbsp;s of network probing and is otherwise unchanged (~25&nbsp;s total). A boot that runs an update takes ~114&nbsp;s.</p>
+
+<h3 id="update-recovery">If the write dies</h3>
+<ul>
+<li><b>p1 is never written by the update path</b> &mdash; kernel and initramfs stay where they are.</li>
+<li>The original <code>fitImage</code> is kept at <code>~/fpga/backup/fitimage-20261119/</code> (sha256 <code>40e8bf64&hellip;</code>); copying it back to p1 and power-cycling restores the pre-update boot.</li>
+<li>U-Boot can still fetch over the network: the build host serves <code>~/fpga/tftp-root</code> over TFTP (UDP 69); from the U-Boot prompt a <code>tftp</code> of a <code>fitImage</code> and <code>bootm</code> boots it &mdash; verified end-to-end on this board earlier.</li>
+<li>If a power cut mid-<code>dd</code> leaves p3 unmountable, the initramfs still runs (it is on p1): the mount fails, <code>/init</code> logs it and drops to a shell instead of switch_root'ing.</li>
+</ul>
+
+<div class="fact"><b>Verified on the board (Dec 25, 2026):</b> the embedded initramfs ran (<code>Run /init as init process</code> at 1.84&nbsp;s); a full in-place update replaced p3 with the fresh rootfs (sha <code>2046ff70&hellip;</code>), which then showed the expected content (<code>root::15069&hellip;</code> &mdash; no password expiry) and the resized filesystem (<code>df</code>: 27&nbsp;G); a second boot matched the marker and skipped the download.</div>
+<p class="src">From the working session of Dec 25, 2026; the dmesg lines and timings are the board's own kernel log.</p>
+
 <h2>Open questions register</h2>
 <table>
 <tr><th>#</th><th>Question</th><th>Status</th></tr>
@@ -455,6 +555,7 @@ Relying on default #size-cells value</code></pre>
 <tr><td>6</td><td>What are MSS_LSRAM's extra 16 bits (80 vs 64)?</td><td><b>Resolved Dec 19</b> — write-strobe padding: 2 zero bits per byte (8 B × 2 = 16); ECC mode uses the bare AXI width (<a href="ch06-mss-lsram.html">Ch 6</a>, PF_SRAM_AHBL_AXI UG DS50003285B)</td></tr>
 <tr><td>7</td><td>Is the MSS-side AHB-Lite path to MSS_LSRAM wired in this design?</td><td><b>Resolved Dec 19</b> — no: MSS_LSRAM connects only <code>ACLK</code>, <code>ARESETN</code>, <code>AXI4_Slave</code> (<a href="ch06-mss-lsram.html">Ch 6</a>; <code>FIC_0_PERIPHERALS.tcl:241</code>)</td></tr>
 <tr><td>8</td><td>Where does the device tree physically live, and how does a change reach the board?</td><td><b>Resolved Dec 18</b> — inside the <code>fitImage</code> on p1; base DTB verified (five stock fabric children, no counter node); two application routes documented in <a href="#where-dt-lives">"Where the device tree physically lives"</a></td></tr>
+<tr><td>9</td><td>How does an OS update reach the board without an A/B partition scheme?</td><td><b>Resolved Dec 25</b> — embedded initramfs updater: HTTP download, sha256 verify, <code>dd</code> + <code>resize2fs</code>, <code>switch_root</code> (<a href="#boot-chain">"The boot chain"</a>; <a href="ch15-cookbook.html#step-update">Ch 15, Step 13</a>)</td></tr>
 </table>
 
 <div class="nav">
