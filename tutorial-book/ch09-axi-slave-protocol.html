@@ -144,15 +144,8 @@ else
 
 <div class="fact"><b>If your Verilog doesn't implement the protocol:</b> the transaction never completes. The CPU's load/store hangs, and with it the whole core. There is no error message — that is the point.</div>
 
-<h2>Next steps</h2>
-<ul>
-<li><s>Write a minimal AXI4 slave in Verilog</s> — done (Ch 13/14); read the real file.</li>
-<li><s>Add counter + base registers; burst handling</s> — done.</li>
-<li>Stage 3: DIP-switch-gated writes and the error-propagation decision (above).</li>
-<li>A device-tree node at <code>0x60020000</code> (yours).</li>
-<li>The Linux platform driver (yours).</li>
-</ul>
-
+<h2>What to learn next</h2>
+<p>The Verilog side is done (Ch&nbsp;13/14). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch15-cookbook.html">Ch&nbsp;15</a>). Stage&nbsp;3 — DIP-switch gating and how an AXI error reaches Linux — remains the open design question.</p>
 <div class="nav">
 <a href="ch08-facts-commands.html">← Chapter 8</a>
 <a class="home" href="index.html">⌂ Home</a>

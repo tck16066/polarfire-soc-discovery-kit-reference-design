@@ -105,14 +105,8 @@ endmodule</code></pre>
 
 <p>This is why the teaching protocol in Chapter 1 says "explain what a proposed command is meant to discover, and why it matters, before asking for it to be run." In hardware, you cannot "run and see" — you must <b>reason about the circuit first</b>, then verify it matches your intent. The same discipline applies to the Verilog: think about what the circuit does on every clock edge, then write it.</p>
 
-<h2>Next steps</h2>
-<ul>
-<li><b>Stage 1:</b> <s>Write the full AXI4 slave + counter register</s> — done (full AXI4, burst-capable; see Ch 9/13/14). Chapter 9 has the protocol; this chapter has the paradigm.</li>
-<li><b>Stage 2:</b> Add the writable base register</li>
-<li><b>Stage 3:</b> Add the DIP-switch-gated write logic</li>
-<li><b>Integration:</b> Wrap in SmartDesign, claim a slave port, update the device tree, write the Linux driver</li>
-</ul>
-
+<h2>What to learn next</h2>
+<p>The circuit paradigm is the point of this chapter. The build steps come next: <a href="ch11-smartdesign-to-bitstream.html">Ch&nbsp;11</a> (SmartDesign to bitstream) and <a href="ch13-component-wrap.html">Ch&nbsp;13</a> (component wrap); the software half of the chain — device tree and platform driver — is in <a href="ch07-linux-side.html">Ch&nbsp;7</a> with recipes in <a href="ch15-cookbook.html">Ch&nbsp;15</a>.</p>
 <div class="nav">
 <a href="ch09-axi-slave-protocol.html">← Chapter 9</a>
 <a class="home" href="index.html">⌂ Home</a>

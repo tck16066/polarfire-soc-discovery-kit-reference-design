@@ -204,7 +204,7 @@ MSS internal bus → DDR controller, peripherals, etc.</div>
 <li>Wrapped it as a component with <code>create_hdl_core</code> + <code>hdl_core_add_bif</code> (<a href="ch13-component-wrap.html">Ch 13</a>) and registered the new HDL in <code>script_support/hdl_source.tcl</code> — the step that is easy to forget and fails with a misleading error.</li>
 <li>Instantiated it in <code>FIC_0_PERIPHERALS.tcl</code> and connected its interface to interconnect port <code>AXI4mslave2</code>.</li>
 <li>Gave that port the range <code>0x60020000&ndash;0x60020470</code> in <code>FIC0_INITIATOR.tcl</code> (it already had one in the reference design — we reused it) and bumped <code>NUM_SLAVES</code>.</li>
-<li><a href="glossary.html#device-tree">Device-tree</a> node: still <b>to do</b> (deliberately left to the reader, along with the driver).</li>
+<li><a href="glossary.html#device-tree">Device-tree</a> node and platform driver: done (overlay at boot; driver in <a href="ch07-linux-side.html#the-driver">Ch&nbsp;7</a>, recipe in <a href="ch15-cookbook.html">Ch&nbsp;15</a>).</li>
 </ol>
 <p>The surprise: the design <i>did</i> build and run, but for two days the chip kept running an <b>old</b> design because the build flow re-used the last saved project instead of regenerating from the edited files. See <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch 11</a> &mdash; it is the single most expensive lesson in this book.</p>
 

@@ -132,13 +132,7 @@
 
 <div class="fact"><b>Key finding:</b> the hardware map and software map <b>agree exactly</b>. The device tree <code>reg</code> properties match the FIC0 interconnect's <code>SLAVE*_START_ADDR</code>/<code>END_ADDR</code> ranges. Slave 2 (<code>0x60020000&ndash;0x60020470</code>) had no device tree node &mdash; it was the spare. <b>Since Dec 13 the spare is our counter</b>, so that node is the one you will add. A missing node is not a fault: Linux simply does not know the device exists, and no driver ever probes.</div>
 
-<p><b>What this means for the counter</b> (hardware side already done, so what remains is entirely yours):</p>
-<ol>
-<li><s>Assign the address range in the FIC0 interconnect parameters</s> &mdash; done: slave 2, <code>0x60020000&ndash;0x60020470</code>.</li>
-<li>Add a device tree node under <code>fabric-bus@40000000</code> with matching <code>reg</code> and a <code>compatible</code> string (e.g. <code>"mycompany,counter"</code>).</li>
-<li>Write a platform driver matched by that <code>compatible</code> string.</li>
-</ol>
-
+<p>For the counter, the address range is assigned (slave 2, <code>0x60020000&ndash;0x60020470</code>). The device-tree node and the platform driver that uses it are covered in this chapter — <a href="#the-driver">"The platform driver"</a> — with the step-by-step recipes in <a href="ch15-cookbook.html">Ch&nbsp;15</a>.</p>
 <h2 id="where-dt-lives">Where the device tree physically lives (and how a change reaches the board)</h2>
 <p>Everything above is about the <i>contents</i> of the device tree. This section is about <i>where the bytes live</i> — because "edit the .dts and rebuild" is only half the story, and the other half is where the surprises are. All of it was read directly off the board and the build machine on Dec 18, 2026.</p>
 
