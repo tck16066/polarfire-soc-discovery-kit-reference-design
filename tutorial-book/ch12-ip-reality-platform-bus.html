@@ -200,27 +200,10 @@ CPU readl(0x60020000)            Board boots, fabric loads         ↓
   → AXI transaction               exists at 0x60020000"           probe() runs,
   → counter.v responds                                              ioremap() maps</div>
 
-<h2>What you'll drive vs. what I'll handle</h2>
-<table>
-<tr><th>Stage</th><th>I handle</th><th>You drive</th></tr>
-<tr><td>Verilog</td><td><s>Write the AXI4 slave</s> — done (burst-capable, Ch 9/14)</td><td>Read it; it is yours to extend</td></tr>
-<tr><td>SmartDesign</td><td><s>Instantiate component, wire to slave2, assign address</s> — done</td><td>—</td></tr>
-<tr><td>Build</td><td><s>Synthesize → place-and-route → job → flash</s> — done (builds on the Xeon, flashes from the thinkpad)</td><td>—</td></tr>
-<tr><td>Device tree</td><td>—</td><td><s>Add <code>counter@60020000</code> node</s> — done (overlay at boot, Ch 7/15)</td></tr>
-<tr><td>Kernel driver</td><td>—</td><td><s>Write platform driver: <code>probe()</code>, <code>ioremap()</code>, <code>readl()</code></s> — done (Ch 7, Step 14)</td></tr>
-<tr><td>Verification</td><td>Hardware side done: <code>devmem2 0x60020000 w</code> increments once per second</td><td><s>Driver side: device appears in <code>/sys/bus/platform/devices/</code>, probe runs, <code>readl()</code> increments</s> — done (Dec 26)</td></tr>
-</table>
-
 <div class="fact"><b>The learning goal:</b> You're not learning Verilog/FPGA design as a skill — you're learning <b>how the full chain works</b> (hardware → device tree → platform bus → driver) and <b>how to write a kernel driver</b>. The Verilog is a means to an end: it's the hardware that makes the driver interesting.</div>
 
-<h2>Next steps</h2>
-<ol>
-<li><s>Write the RTL and wire it into SmartDesign</s> — done; counter verified on silicon (Dec 13).</li>
-<li><s><b>You modify the device tree</b> — add <code>counter@60020000</code> under <code>fabric-bus@40000000</code> with <code>reg = &lt;0x0 0x60020000 0x0 0x470&gt;</code>.</s> — done; overlay applied at boot (Ch 7/15).</li>
-<li><s><b>You write the platform driver</b> — <code>probe()</code> maps the registers, reads COUNTER, verifies it increments.</s> — done; platform driver written (Ch 7, Step 14).</li>
-<li><s><b>Verify the chain together</b> — device appears in <code>/sys/bus/platform/devices/</code>, driver binds, <code>readl()</code> returns incrementing values.</s> — done; verified on the board (Dec 26).</li>
-</ol>
-
+<h2>What to learn next</h2>
+<p>If you've followed this far, the next things to learn are the software half of the chain, each with its own chapter: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> — theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>, step-by-step recipes in <a href="ch15-cookbook.html">Ch&nbsp;15</a> (the overlay, the driver in Step&nbsp;14, and the end-to-end verification).</p>
 <div class="nav">
 <a href="ch11-smartdesign-to-bitstream.html">← Chapter 11</a>
 <a class="home" href="index.html">⌂ Home</a>
