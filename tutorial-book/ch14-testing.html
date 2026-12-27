@@ -166,7 +166,7 @@ yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"<
         │  iverilog lint │   ← syntax, widths, nettypes
         └─────────────┘</div>
 
-<p>As of Dec 13 <b>every layer has been exercised</b>: the Libero build closes timing, and the board + <code>devmem2</code> confirmed the counter increments once per second. The remaining top-layer work is the driver (yours). Note that the layer where the burst bug escaped — interconnect adaptation — is precisely the one the testbench cannot reach: <b>the top layer is where integration assumptions get tested, and they are the ones most likely to be wrong.</b></p>
+<p>As of Dec 13 <b>every layer has been exercised</b>: the Libero build closes timing, and the board + <code>devmem2</code> confirmed the counter increments once per second. The driver is now written and verified on the board (<a href="ch07-linux-side.html#the-driver">Ch 7</a>; <a href="ch15-cookbook.html#step-driver">Ch 15, Step 14</a>). Note that the layer where the burst bug escaped — interconnect adaptation — is precisely the one the testbench cannot reach: <b>the top layer is where integration assumptions get tested, and they are the ones most likely to be wrong.</b></p>
 
 <h2>Commands cheat-sheet</h2>
 <table>

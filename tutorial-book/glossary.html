@@ -303,7 +303,7 @@ dl{margin:0}
 <dt>What it is</dt>
 <dd>Linux's "minor" character-device mechanism: a shortcut for a driver that just needs a <code>/dev</code> node, without registering a whole device-class number range.</dd>
 <dt>What it does</dt>
-<dd><code>misc_register()</code> creates <code>/dev/&lt;name&gt;</code> with a dynamically assigned major (10) and minor number; the driver supplies the file operations (read/write/ioctl/poll).</dd>
+<dd><code>misc_register()</code> creates <code>/dev/&lt;name&gt;</code> on the fixed major 10 (MISC_MAJOR) with a dynamically assigned minor number; the driver supplies the file operations (read/write/ioctl/poll).</dd>
 <dt>Why it matters for us</dt>
 <dd><code>/dev/tkemp-counter</code> is a miscdevice &mdash; that is why it appears as a character device with no udev rule and no node-creation script.</dd>
 </dl>
