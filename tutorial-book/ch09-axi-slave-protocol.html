@@ -41,6 +41,32 @@ table th{background:var(--accent2)}
             0x60010000 → slave port 0  (DMA control)
             0x60000000 → slave port 1  (MSS_LSRAM)</div>
 
+<h2 id="theory">Theory of operation</h2>
+<p>AXI is a <b>decoupled, channel-based</b> protocol. Every transaction is split into independent <b>channels</b>, each a simple valid/ready pipe, so the address and the data travel on different wires and a burst can pipeline at full clock rate. A <b>transaction</b> is one address phase plus its data beats and a response; a <b>transfer</b> is a single beat on one channel.</p>
+<h3>The handshake</h3>
+<p>On every channel the <b>source</b> drives <code>VALID</code> ("my payload is valid") and the <b>destination</b> drives <code>READY</code> ("I can accept it"). A transfer occurs on a rising clock edge where <b>both are high</b>. Two rules matter:</p>
+<ul>
+<li><code>VALID</code> is <b>sticky</b>: once asserted, the source may not withdraw it until the transfer happens.</li>
+<li>The destination may deassert <code>READY</code> at will — but if it never asserts it, the transaction never completes (the golden rule below).</li>
+</ul>
+<h3>Transaction attributes: length, size, burst</h3>
+<p>The address channel carries the attributes for the whole transaction:</p>
+<ul>
+<li><code>AxLEN</code> — beats minus one (AXI4: 8 bits → 1–256 beats).</li>
+<li><code>AxSIZE</code> — log2 of the bytes per beat (3 bits → 1, 2, 4, …, 128 bytes).</li>
+<li><code>AxBURST</code> — <code>FIXED</code> (same address each beat, e.g. a FIFO), <code>INCR</code> (address += 2^SIZE per beat), or <code>WRAP</code> (wraps within a window).</li>
+</ul>
+<p>So a single address handshake can be followed by up to 256 data beats, and the slave must produce or consume exactly <code>AxLEN+1</code> of them.</p>
+<h3>Responses</h3>
+<p>Each transaction ends in a response: <code>OKAY</code> (success), <code>EXOKAY</code> (exclusive access granted), <code>SLVERR</code> (slave detected an error), <code>DECERR</code> (address decode error). Reads carry the response alongside the data on the <code>R</code> channel; writes carry it once on the <code>B</code> channel, after the last data beat.</p>
+<h3>The parts you must implement</h3>
+<p>To be a well-behaved slave you need two small state machines and a register file:</p>
+<ul>
+<li><b>Read channel:</b> idle with <code>ARREADY</code> high; on the <code>AR</code> handshake latch the address, length and ID; then drive <code>RVALID</code> with data/response/ID, one beat per <code>RREADY</code>, advancing the address and asserting <code>RLAST</code> on the final beat.</li>
+<li><b>Write channel:</b> idle with <code>AWREADY</code>/<code>WREADY</code> high; latch the address on <code>AW</code>; consume data beats on <code>W</code>, applying <code>WDATA</code> through the <code>WSTRB</code> byte lanes (a clear bit means "don't write this byte"); on <code>WLAST</code> raise <code>BVALID</code> once with <code>BRESP</code>.</li>
+<li><b>Register file:</b> decode the offset; mux reads; apply writes through <code>WSTRB</code>; read-only registers ignore writes; <b>always answer</b> — unmapped offsets get <code>SLVERR</code>/<code>DECERR</code>, never silence.</li>
+</ul>
+
 <h2 id="axi4-vs-lite">AXI4 vs. AXI4-Lite — what this design actually uses</h2>
 <p>AXI4-Lite is a stripped-down AXI for simple register peripherals: one beat per transaction, no IDs, no atomics. It is genuinely easier to implement. <b>It is also not what this design gives you</b>, and the difference is not cosmetic.</p>
 
@@ -146,6 +172,13 @@ else
 
 <h2>What to learn next</h2>
 <p>The Verilog side is done (Ch&nbsp;13/14). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch15-cookbook.html">Ch&nbsp;15</a>). Stage&nbsp;3 — DIP-switch gating and how an AXI error reaches Linux — remains the open design question.</p>
+<h2 id="references">References</h2>
+<ul>
+<li>ARM, <i>Introduction to AMBA AXI</i> (DEN 102202) — channels, handshake, AxLEN/AxSIZE/AxBURST, burst types: <a href="https://developer.arm.com/documentation/102202/">developer.arm.com/documentation/102202</a></li>
+<li>ARM, <i>AMBA AXI4 Protocol Specification</i> (IHI 0022) — the authoritative specification.</li>
+<li>Microchip, <i>AC409: Connecting User Logic to AXI Interfaces of High-Performance Communication Blocks</i> — the PolarFire SoC FIC0 AXI ports.</li>
+<li>ZipCPU, <i>Building the perfect AXI4 slave</i> — a worked AXI4 slave in Verilog: <a href="https://zipcpu.com/blog/2019/05/29/demoaxi.html">zipcpu.com/blog/2019/05/29/demoaxi.html</a></li>
+</ul>
 <div class="nav">
 <a href="ch08-facts-commands.html">← Chapter 8</a>
 <a class="home" href="index.html">⌂ Home</a>
