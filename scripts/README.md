@@ -58,8 +58,8 @@ Positive check that a component is really in the build:
 
 | Offset | Name | Access | Meaning |
 |---|---|---|---|
-| `0x00` | COUNTER | RO | +1 per second (125 MHz / 125,000,000) |
-| `0x04` | BASE | RW | a write **adds** to the current value |
+| `0x00` | COUNTER | RO | reads as BASE + free-running count (+1/s on top of BASE) |
+| `0x04` | BASE | RW | base offset; COUNTER reads as BASE + free-running |
 | `0x0C` | HEARTBEAT | RO | free-running at the bus clock (liveness) |
 
 Diagnostic slave (slave3, `0x60030000`–`0x60030fff`): every read returns `0xCAFEBABE`.
