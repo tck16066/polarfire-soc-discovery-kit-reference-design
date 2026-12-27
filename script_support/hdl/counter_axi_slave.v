@@ -6,7 +6,7 @@
 // (asserted ARREADY but never produced RVALID/BVALID). The working DMA controller
 // handles bursts — this now does too, so it behaves like the DMA/LSRAM.
 //
-// Registers: 0x00 COUNTER (RO, 1 Hz), 0x04 BASE (RW), 0x0C HEARTBEAT (RO, @ACLK)
+// Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW), 0x0C HEARTBEAT (RO, @ACLK)
 //
 // Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
 // the final beat. Unmapped single-beat reads -> SLVERR; burst filler -> OKAY/0.
@@ -139,7 +139,7 @@ module counter_axi_slave (
                 rid_r    <= arid_latch;
                 ruser_r  <= ARUSER;
                 case (r_addr[7:0])
-                    REG_COUNTER:   begin r_data <= counter;   r_resp <= RESP_OKAY;   end
+                    REG_COUNTER:   begin r_data <= base + counter;   r_resp <= RESP_OKAY;   end
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
                     default:       begin r_data <= 32'd0;

@@ -257,13 +257,16 @@ module counter_axi_slave_tb;
             $display("  PASS: Write response = OKAY (write ignored)");
         end
 
-        // Read counter — should still be 0 (write was ignored)
+        // Read counter — NEW SEMANTICS: reads as BASE + free-running counter.
+        // BASE=0xDEADBEEF (Test 2); free-running counter still 0 in sim (1 Hz),
+        // so COUNTER reads as 0xDEADBEEF + 0 = 0xDEADBEEF. The COUNTER write above
+        // was correctly ignored.
         axi_read(8'h00, 32'h00, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'd0) begin
-            $display("  FAIL: Counter should still be 0 (write ignored), got %0d", read_data);
+        if (read_data !== 32'hDEADBEEF) begin
+            $display("  FAIL: Counter should read BASE + counter = 0xDEADBEEF, got 0x%08h", read_data);
             errors = errors + 1;
         end else begin
-            $display("  PASS: Counter = 0 (write was ignored)");
+            $display("  PASS: Counter reads BASE + counter (0xDEADBEEF + 0)");
         end
         $display("");
 
