@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 16 — Interrupts: From Fabric Signal to Linux Driver — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 15 — Interrupts: From Fabric Signal to Linux Driver — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -22,7 +22,7 @@ footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px soli
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 16 — Interrupts: From Fabric Signal to Linux Driver</h1>
+<h1>Chapter 15 — Interrupts: From Fabric Signal to Linux Driver</h1>
 <p class="sub">How a peripheral in the fabric gets the CPU's attention without being asked, and how we wire the counter's interrupt all the way to a Linux <code>poll()</code>/<code>read()</code>. Every MSS interrupt fact traced to the PolarFire SoC MSS Technical Reference Manual; every design fact traced to a file.</p>
 
 <h2>Why you should care</h2>
@@ -133,7 +133,7 @@ driver's read() does readl() over AXI &rarr; returns the counter value</div>
 };</code></pre>
 <p><code>#interrupt-cells</code> for the PLIC is 1, so <code>interrupts</code> is a single integer. The <code>reg</code> stays 4 cells because <code>fabric-bus</code> uses <code>#address-cells = 2</code> and <code>#size-cells = 2</code> — the interrupt and the address are unrelated cell counts.</p>
 <h3>Driver</h3>
-<p>The platform driver (<a href="ch07-linux-side.html#the-driver">Ch 7</a>) wires this up as follows: <code>platform_get_irq()</code> in probe fetches IRQ 119 from the device tree, <code>request_irq()</code> registers a handler, and the handler clears the peripheral's pending bit with a write-1-to-clear write to <code>0x08</code> before calling <code>wake_up_interruptible()</code> on the device's wait queue. The driver's <code>.poll</code> method uses <code>poll_wait()</code> so a blocked <code>poll()</code>/<code>epoll</code> sleeps on that queue and returns readable while the pending bit is set.</p>
+<p>The platform driver (<a href="ch07-linux-side.html#the-driver">Ch 7</a>) wires this up as follows: <code>platform_get_irq()</code> in probe fetches IRQ 119 from the device tree, <code>request_irq()</code> registers a handler, and the handler clears the peripheral's pending bit with a write-1-to-clear write to <code>0x08</code> before calling <code>wake_up_interruptible()</code> on the device's wait queue. The driver's <code>.poll</code> method uses <code>poll_wait()</code> so a blocked <code>poll()</code>/<code>epoll</code> sleeps on that queue — but it must not decide "readable" from the hardware pending bit, for the reason worked out under <a href="#poll-vs-pending">The pending bit is hardware truth</a>.</p>
 <h3>Userspace</h3>
 <p>Nothing new: <code>poll()</code>/<code>epoll</code> blocks until the handler wakes it, then <code>read()</code> pulls the counter over AXI. The interrupt is what turns "read in a loop" into "sleep until signaled."</p>
 
@@ -145,21 +145,46 @@ driver's read() does readl() over AXI &rarr; returns the counter value</div>
 <li><b>Asserted but not enabled</b> (no driver, no device-tree <code>interrupts</code>): harmless. The line sits high; the PLIC never routes it; no storm. This is why it is safe to build and flash the hardware path before wiring the driver.</li>
 <li><b>Enabled and never cleared:</b> storm. Clearing becomes mandatory the moment the driver + device tree go in.</li>
 </ul>
-<p>For the counter, the implemented design is a <b>pending</b> bit in <code>IRQ_STATUS</code> at offset <code>0x08</code>: set when the 1 Hz count updates, cleared by a write-1-to-clear write to that register. If a clear coincides with a new increment, the increment wins, so an event is not silently dropped. The exact RTL and testbench are in the <a href="ch15-cookbook.html">cookbook</a>.</p>
+<p>For the counter, the implemented design is a <b>pending</b> bit in <code>IRQ_STATUS</code> at offset <code>0x08</code>: set when the 1 Hz count updates, cleared by a write-1-to-clear write to that register. If a clear coincides with a new increment, the increment wins, so an event is not silently dropped. The exact RTL and testbench are in the <a href="ch16-cookbook.html">cookbook</a>.</p>
+
+<h2 id="poll-vs-pending">The pending bit is hardware truth — but poll() needs software truth</h2>
+<p>The handler has to do one more thing, and running the board is the only way you find out why. Because the interrupt is level-held, the handler <b>must</b> pull the line back down: it write-1-to-clears the pending bit at <code>0x08</code>. That is exactly right for the PLIC — once the level drops, the controller stops re-delivering and there is no storm. But it sets a trap for <code>poll()</code>.</p>
+<p>Follow the order of events. The count ticks, the pending bit rises, the PLIC fires, the handler runs. The handler's <b>first</b> act is to clear that pending bit. Only then does it wake the wait queue. Now look at a thread blocked in <code>poll()</code>: it wakes, the driver's <code>.poll</code> method runs, and if that method checks the <b>hardware</b> pending bit it reads <code>0</code> — the handler cleared it a moment earlier. The interrupt fired, the handler ran, and <code>poll()</code> still says "nothing to read."</p>
+<div class="fact"><b>We measured this.</b> <code>/proc/interrupts</code> showed PLIC 119 firing at a clean ~1&nbsp;Hz — the hardware path was flawless. Yet a <code>poll()</code> with a five-second timeout returned <b>no events</b>. Not a flaky board: the handler clears the pending bit before <code>poll()</code> can ever see it. A <code>poll()</code> built on the status register is guaranteed to miss the very event it exists to report.</div>
+<p>The fix is a piece of <b>software</b> state that outlives the hardware bit. The handler sets an <code>atomic_t</code> flag <i>before</i> clearing the register, then wakes the queue. <code>.poll</code> tests the flag, not the register:</p>
+<pre><code>static irqreturn_t tkemp_irq_handler(int irq, void *dev_id)
+{
+    struct tkemp_counter *tc = dev_id;
+    atomic_set(&amp;tc-&gt;irq_event, 1);          /* software truth first */
+    writel(1, tc-&gt;regs + REG_IRQ_STATUS);    /* then deassert the level */
+    wake_up_interruptible(&amp;tc-&gt;wq);
+    return IRQ_HANDLED;
+}
+
+static unsigned int tkemp_poll(struct file *filp, struct poll_table_struct *wait)
+{
+    ...
+    poll_wait(filp, &amp;tc-&gt;wq, wait);
+    if (atomic_read(&amp;tc-&gt;irq_event))       /* test the flag, not 0x08 */
+        mask = EPOLLIN | EPOLLRDNORM;
+    return mask;
+}</code></pre>
+<p>The flag is cleared when userspace actually takes the value — in <code>read()</code> and the <code>TKEMP_IOC_GET_COUNTER</code> ioctl — so the next <code>poll()</code> blocks until the <i>following</i> increment instead of returning a stale "readable." The hardware pending bit still does its real job: it holds the level up so the PLIC keeps the interrupt alive, and because set dominates clear, a clear racing a new tick never loses the tick. It just isn't what <code>poll()</code> should be looking at.</p>
+<div class="fact"><b>Verified on the board, Dec 28, 2026.</b> With the flag in place, a <code>poll()</code> that first drains any stale event wakes on a <i>fresh</i> tick in 0.3&ndash;0.7&nbsp;s, repeatedly, and survives a clean reboot. The rate stays at ~1&nbsp;Hz — proof the W1C write really is deasserting the level, so there is no storm.</div>
 
 <h2>Where we are &rarr; what to learn next</h2>
-<p>This chapter owns the <i>concept</i>: what an interrupt is, the three mechanisms, the routing table, the line choice, and the plumbing path. The executable recipe — the exact RTL, the exact Tcl edits, and the build/verify steps — lives in the <a href="ch15-cookbook.html">cookbook</a>. To go deeper on any piece:</p>
+<p>This chapter owns the <i>concept</i>: what an interrupt is, the three mechanisms, the routing table, the line choice, and the plumbing path. The executable recipe — the exact RTL, the exact Tcl edits, and the build/verify steps — lives in the <a href="ch16-cookbook.html">cookbook</a>. To go deeper on any piece:</p>
 <ul>
 <li><b>How the DMA's interrupt is wired today</b> (the template we copied): <a href="ch04-fic0-topology.html">Ch 4 — The FIC0 Topology</a>.</li>
 <li><b>The device tree and the platform driver</b> the interrupt plugs into: <a href="ch07-linux-side.html">Ch 7 — The Linux Side</a>.</li>
 <li><b>The AXI register side</b> that <code>read()</code> ultimately uses: <a href="ch09-axi-slave-protocol.html">Ch 9 — The AXI Slave Protocol</a>.</li>
-<li><b>The step-by-step wiring procedure</b>: <a href="ch15-cookbook.html">Ch 15 — The Cookbook</a>.</li>
+<li><b>The step-by-step wiring procedure</b>: <a href="ch16-cookbook.html">Ch 16 — The Cookbook</a>.</li>
 </ul>
 
 <div class="nav">
-<a href="ch15-cookbook.html">&larr; Chapter 15</a>
+<a href="ch14-testing.html">&larr; Chapter 14</a>
 <a class="home" href="index.html">&#8962; Home</a>
-<a href="lessons.html">Field Notes &rarr;</a>
+<a href="ch16-cookbook.html">The Cookbook &rarr;</a>
 </div>
 <footer><a class="top" href="index.html">&uarr; Back to index</a></footer>
 </div>

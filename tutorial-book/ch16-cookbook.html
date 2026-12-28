@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 15 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 16 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css"><link rel="stylesheet" href="viewer.css">
 <style>
 table.lines{width:100%;border-collapse:collapse;font-size:.82rem;margin:.6rem 0 1.4rem}
@@ -17,7 +17,7 @@ table.sig td.n{width:3.2rem;text-align:right;color:var(--muted);font-family:ui-m
 .step .goal{color:var(--muted);font-size:.92rem}
 .check{border:1px solid var(--border);border-left:4px solid var(--ok);background:var(--okbg);border-radius:6px;padding:.6rem .9rem;margin:.8rem 0;font-size:.9rem}
 </style></head><body><div class="wrap">
-<h1>Chapter 15 — The Cookbook: one peripheral, every line</h1>
+<h1>Chapter 16 — The Cookbook: one peripheral, every line</h1>
 <p class="sub">A living recipe. Every line this project adds, in the order you would write it, with what it does, why it is needed, and how it works. Line numbers are pinned to commit <code>ac33d0b</code> on branch <code>counter-peripheral</code>.</p>
 
 <div class="fact"><b>This chapter is maintained, not finished.</b> When the design changes, update the affected listing and add a dated entry to the <a href="#changelog">change log</a> at the bottom. Newcomers should be able to build and extend the peripheral from this page alone.</div>
@@ -1323,6 +1323,7 @@ struct tkemp_counter {
     struct miscdevice  miscdev;
     wait_queue_head_t  wq;   /* woken by the IRQ handler on each increment */
     int                irq;
+    atomic_t           irq_event; /* set by IRQ, cleared when counter is consumed */
 };
 
 /* Single counter device in this system. */
@@ -1348,6 +1349,7 @@ static ssize_t tkemp_read(struct file *filp, char __user *buf, size_t len, loff_
     if (copy_to_user(buf, kbuf, n))
         return -EFAULT;
     *ppos += n;
+    atomic_set(&amp;tc-&gt;irq_event, 0);
     return n;
 }
 
@@ -1379,6 +1381,7 @@ static long tkemp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
         val = readl(tc-&gt;regs + REG_COUNTER);
         if (copy_to_user((u32 __user *)arg, &amp;val, sizeof(val)))
             return -EFAULT;
+        atomic_set(&amp;tc-&gt;irq_event, 0);
         return 0;
     case TKEMP_IOC_GET_BASE:
         val = readl(tc-&gt;regs + REG_BASE);
@@ -1412,6 +1415,7 @@ static irqreturn_t tkemp_irq_handler(int irq, void *dev_id)
 {
     struct tkemp_counter *tc = dev_id;
 
+    atomic_set(&amp;tc-&gt;irq_event, 1);
     writel(1, tc-&gt;regs + REG_IRQ_STATUS);
     wake_up_interruptible(&amp;tc-&gt;wq);
     return IRQ_HANDLED;
@@ -1423,9 +1427,9 @@ static unsigned int tkemp_poll(struct file *filp, struct poll_table_struct *wait
     unsigned int mask = 0;
 
     poll_wait(filp, &amp;tc-&gt;wq, wait);
-    /* The hardware pending bit is the source of truth: set by the last
-     * increment, stays set until the handler W1Cs it. */
-    if (readl(tc-&gt;regs + REG_IRQ_STATUS) &amp; 1)
+    /* The handler sets this software event before W1C clears the hardware
+     * pending bit, so poll() must not test the cleared hardware bit. */
+    if (atomic_read(&amp;tc-&gt;irq_event))
         mask = EPOLLIN | EPOLLRDNORM;
     return mask;
 }
@@ -1471,6 +1475,7 @@ static int tkemp_probe(struct platform_device *pdev)
         return PTR_ERR(tc-&gt;regs);
 
     init_waitqueue_head(&amp;tc-&gt;wq);
+    atomic_set(&amp;tc-&gt;irq_event, 0);
 
     tc-&gt;irq = platform_get_irq(pdev, 0);
     if (tc-&gt;irq &lt; 0) {
@@ -1609,7 +1614,7 @@ ssh root@&lt;board&gt; 'rmmod tkemp-counter 2&gt;/dev/null || true; insmod /tmp/
 </table>
 
 <div class="nav">
-<a href="ch14-testing.html">← Chapter 14</a>
+<a href="ch15-interrupts.html">← Chapter 15</a>
 <a class="home" href="index.html">⌂ Home</a>
 <a href="lessons.html">Field Notes →</a>
 </div>

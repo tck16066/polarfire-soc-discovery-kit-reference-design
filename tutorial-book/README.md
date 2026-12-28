@@ -33,8 +33,8 @@ If you just want to read the book without the interactive file viewer:
 
 - `index.html` — Start here
 - `ch01-objective.html` through `ch14-testing.html` — The tutorial chapters
-- `ch15-cookbook.html` — The living cookbook (every line of the custom design, maintained as the project grows)
-- `ch16-interrupts.html` — Chapter 16: Interrupts (the MSS interrupt subsystem, F2M lines, PLIC vs. local, and wiring the counter interrupt to Linux)
+- `ch15-interrupts.html` — Chapter 15: Interrupts (the MSS interrupt subsystem, F2M lines, PLIC vs. local, and wiring the counter interrupt to Linux)
+- `ch16-cookbook.html` — Chapter 16: The living cookbook (every line of the custom design, maintained as the project grows)
 - `lessons.html` — Field Notes: the condensed lessons learned (start here on a refresher)
 - `session-log.html` — Work journal and current status
 - `glossary.html` — Every term defined

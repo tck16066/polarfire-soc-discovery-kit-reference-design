@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate tutorial-book/ch15-cookbook.html from the committed design files.
+"""Regenerate tutorial-book/ch16-cookbook.html from the committed design files.
 
 The cookbook explains every line against exact line numbers, so it must be
 generated from the files, never hand-copied: line numbers shift the moment
@@ -8,12 +8,12 @@ anything is inserted, and a hand-edited page silently lies.
 Usage (from anywhere):
     python3 tutorial-book/tools/gen_cookbook.py
     python3 tutorial-book/tools/gen_cookbook.py --sha <code-commit> \
-        --out ~/Desktop/fpga_book/ch15-cookbook.html
+        --out ~/Desktop/fpga_book/ch16-cookbook.html
 
 --sha  commit containing the code described (default below). Update it when the
        design changes. Do NOT pin the book-sync commit: it does not change code
        line numbers and only invites confusion about which tree is described.
---out  output path; defaults to tutorial-book/ch15-cookbook.html in this repo.
+--out  output path; defaults to tutorial-book/ch16-cookbook.html in this repo.
        Use the Mac path to sync the local copy.
 
 The explanations live in the note dicts below. When the RTL/Tcl changes, update
@@ -40,7 +40,7 @@ FILES = {
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--sha', default=DEFAULT_SHA)
-ap.add_argument('--out', default=str(REPO / 'tutorial-book' / 'ch15-cookbook.html'))
+ap.add_argument('--out', default=str(REPO / 'tutorial-book' / 'ch16-cookbook.html'))
 args = ap.parse_args()
 SHA = args.sha
 OUT = args.out
@@ -507,7 +507,7 @@ A = P.append
 
 A('''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 15 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 16 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css"><link rel="stylesheet" href="viewer.css">
 <style>
 table.lines{width:100%;border-collapse:collapse;font-size:.82rem;margin:.6rem 0 1.4rem}
@@ -524,7 +524,7 @@ table.sig td.n{width:3.2rem;text-align:right;color:var(--muted);font-family:ui-m
 .step .goal{color:var(--muted);font-size:.92rem}
 .check{border:1px solid var(--border);border-left:4px solid var(--ok);background:var(--okbg);border-radius:6px;padding:.6rem .9rem;margin:.8rem 0;font-size:.9rem}
 </style></head><body><div class="wrap">
-<h1>Chapter 15 — The Cookbook: one peripheral, every line</h1>
+<h1>Chapter 16 — The Cookbook: one peripheral, every line</h1>
 <p class="sub">A living recipe. Every line this project adds, in the order you would write it, with what it does, why it is needed, and how it works. Line numbers are pinned to commit <code>ac33d0b</code> on branch <code>counter-peripheral</code>.</p>
 
 <div class="fact"><b>This chapter is maintained, not finished.</b> When the design changes, update the affected listing and add a dated entry to the <a href="#changelog">change log</a> at the bottom. Newcomers should be able to build and extend the peripheral from this page alone.</div>
