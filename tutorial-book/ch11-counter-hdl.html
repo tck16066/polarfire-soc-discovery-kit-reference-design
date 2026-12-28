@@ -95,7 +95,7 @@ table th{background:var(--accent2)}
 
 <h2>Line by line</h2>
 
-<h3>1. Header and <code>`default_nettype none</code> — lines 1–15</h3>
+<h3>1. File header, <code>`default_nettype none</code> — lines 1–15</h3>
 <div class="snippet"><span class="cm">// counter_axi_slave.v  — burst-capable AXI4 slave (register file) + heartbeat</span>
 <span class="cm">// ... ROOT-CAUSE FIX: the MSS issues 64-bit AXI reads/writes. The CoreAXI4INTERCONNECT</span>
 <span class="cm">// splits these into a 2-beat burst (ARLEN=1 / AWLEN=1) for this 32-bit slave ...</span>
@@ -107,7 +107,7 @@ table th{background:var(--accent2)}
 <li><b><code>`default_nettype none</code></b> — the leading backtick marks a compiler directive (Verilog's preprocessor-like switch). By default, an undeclared identifier in a port connection becomes an implicit 1-bit wire — so one typo in a signal name silently connects the wrong single wire and the logic is wrong without a warning. <code>none</code> turns those into compile errors. The file ends with <code>`default_nettype wire</code> (line 261) to restore the default for everything compiled after it.</li>
 </ul>
 
-<h3>2. The module and its port list — lines 17–71</h3>
+<h3>2. The module port list — the contract with the fabric — lines 17–71</h3>
 <div class="snippet"><span class="kw">module</span> counter_axi_slave (
     <span class="kw">input  wire</span>        ACLK,
     <span class="kw">input  wire</span>        ARESETn,
@@ -144,7 +144,7 @@ table th{background:var(--accent2)}
 
 <div class="fact"><b>Two width details worth noticing.</b> <code>AWLEN[7:0]</code> holds a count of 0–255 <i>minus one</i>, so a burst can be 1–256 beats (Ch 9). <code>WSTRB[3:0]</code> is one bit per byte of the 32-bit <code>WDATA</code>: bit 0 enables byte 0, etc. Both widths come straight out of the AXI4 specification.</div>
 
-<h3>3. Constants — lines 73–78</h3>
+<h3>3. Constants and the AXI response encodings — lines 73–78</h3>
 <div class="snippet">    <span class="kw">localparam</span> [7:0] REG_COUNTER    = <span class="num">8'h00</span>;
     <span class="kw">localparam</span> [7:0] REG_BASE       = <span class="num">8'h04</span>;
     <span class="kw">localparam</span> [7:0] REG_IRQ_STATUS = <span class="num">8'h08</span>;   <span class="cm">// IRQ pending (RO; write-1-to-clear)</span>
@@ -158,7 +158,7 @@ table th{background:var(--accent2)}
 <li><b>The response codes are the AXI4 spec's encodings:</b> <code>OKAY = 2'b00</code>, <code>EXOKAY = 2'b01</code>, <code>SLVERR = 2'b10</code>, <code>DECERR = 2'b11</code>. The comment after <code>RESP_SLVERR</code> is there because <code>2'b01</code> is a plausible-looking wrong guess — it means "exclusive access OK", not "error". If you write 2'b01 as you mean an error, the master sees a success response to a failed access. Keep the spec's table next to the constant.</li>
 </ul>
 
-<h3>4. The 1 Hz tick — lines 80–88</h3>
+<h3>4. The 1 Hz tick: a 27-bit divider — lines 80–88</h3>
 <div class="snippet">    <span class="cm">// ---------------- 1 Hz divider (125 MHz) ----------------</span>
     <span class="kw">localparam</span> [26:0] CLK_DIV_MAX = <span class="num">27'd125_000_000</span> - <span class="num">1</span>;
     <span class="kw">reg</span> [26:0] clk_div;
@@ -183,7 +183,7 @@ clk_div:      0         1         2       ...   124,999,999   0
 tick_1hz:     0         0         0       ...   1             0
                                                 ↑ the counters see tick=1 on this edge</div>
 
-<h3>5. The counter and heartbeat registers — lines 90–103</h3>
+<h3>5. Counter and heartbeat registers — lines 90–103</h3>
 <div class="snippet">    <span class="cm">// ---------------- registers ----------------</span>
     <span class="kw">reg</span> [31:0] counter;
     <span class="kw">reg</span> [31:0] heartbeat;
@@ -206,7 +206,7 @@ tick_1hz:     0         0         0       ...   1             0
 <li><b>Reset values:</b> this block resets the two counters it owns; <code>base</code> resets in the write block, <code>irq_pending</code> in the interrupt block. No flip-flop is left without a reset value.</li>
 </ul>
 
-<h3>6. The read path — lines 105–170</h3>
+<h3>6. The read path (AR → R) — lines 105–170</h3>
 <p>Two pieces: the <b>handshake combinations</b> and state (lines 105–120), the <b>state machine</b> (lines 122–163), and the output assigns (165–170). The machine is deliberately small: idle, or serving one burst.</p>
 
 <div class="snippet">    <span class="cm">// ================= READ path (burst-capable) =================</span>
@@ -303,7 +303,7 @@ tick_1hz:     0         0         0       ...   1             0
     <span class="kw">assign</span> RUSER  = ruser_r;</div>
 <p>Six wires from the output registers to the port wires. The ports are declared <code>output wire</code>, so the module drives them with <code>assign</code> from the internal <code>reg</code>s. (If a port were declared <code>output reg</code>, the always block would assign it directly; this style separates "state register" from "pin" and makes the reset visible in one place.)</p>
 
-<h3>7. The write path — lines 172–228</h3>
+<h3>7. The write path (AW/W → B) — lines 172–228</h3>
 <div class="snippet">    <span class="cm">// ================= WRITE path (burst-capable) =================</span>
     <span class="kw">assign</span> AWREADY = !wr_busy;
     <span class="kw">assign</span> WREADY  = wr_busy;
@@ -383,7 +383,7 @@ tick_1hz:     0         0         0       ...   1             0
     <span class="kw">assign</span> BUSER  = buser_r;</div>
 <p>The B-channel outputs: same pattern as the R channel — internal registers driven out with <code>assign</code>.</p>
 
-<h3>8. The interrupt flag — lines 230–247</h3>
+<h3>8. The interrupt pending flag — lines 230–247</h3>
 <div class="snippet">    <span class="cm">// ================= Interrupt (level, held until serviced) =================</span>
     <span class="cm">// MSS TRM: an H2F interrupt source must remain asserted until it is serviced, so</span>
     <span class="cm">// IRQ is a level, not a pulse. irq_pending is set by each 1 Hz increment and</span>
@@ -409,7 +409,7 @@ tick_1hz:     0         0         0       ...   1             0
 <li><b><code>assign IRQ = irq_pending;</code></b> — the output is a <b>level</b>, not a pulse: it stays high until software clears the flag. The MSS interrupt input is level-sensitive and must remain asserted until serviced (Ch 16). The PLIC enable and the driver's <code>request_irq()</code> are where the interrupt is masked/delivered — the peripheral itself has no mask bit. The whole delivery path is <a href="ch16-interrupts.html">Chapter 16</a>.</li>
 </ul>
 
-<h3>9. Simulation-only block and end — lines 249–261</h3>
+<h3>9. Simulation-only VCD dump, <code>endmodule</code> — lines 249–261</h3>
 <div class="snippet">    <span class="cm">// ================= sim dump =================</span>
     <span class="cm">// synthesis translate_off</span>
     <span class="kw">initial</span> <span class="kw">begin</span>
