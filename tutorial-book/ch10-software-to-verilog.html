@@ -95,7 +95,7 @@ endmodule</code></pre>
 <tr><td>The SmartDesign crossbar (<code>CoreAXI4INTERCONNECT</code>)</td><td>A pre-built Verilog module you instantiate — you do not write it, but it <i>is</i> Verilog inside</td></tr>
 <tr><td><code>FIC_0_PERIPHERALS.tcl</code></td><td>A text dump of a SmartDesign picture: which modules are instantiated and how their ports are connected</td></tr>
 <tr><td><code>FIC_0_CLK</code> → <code>ACLK</code> fan-out (Chapter 4)</td><td>A clock net: one clock signal wired to multiple modules' clock inputs</td></tr>
-<tr><td><code>ARESETN</code> (active-low reset)</td><td>The <code>rst_n</code> input in the preview above — puts all registers in a known state at power-up</td></tr>
+<tr><td><code>ARESETN</code> (active-low reset)</td><td>The <code>rst_n</code> input in the preview above — the fabric reset net, driven by the reset generator in <code>CLOCKS_AND_RESETS</code>. It is held low from power-on until the PLL locks and device init finishes, and re-asserts whenever the SoC/fabric is reset; what drives it is in <a href="ch11-counter-hdl.html#reset-source">Ch 11</a>.</td></tr>
 <tr><td>AXI4 channels (Chapter 9)</td><td>Five parallel always-block conversations, each with its own VALID/READY handshake</td></tr>
 <tr><td>The counter register at offset <code>0x00</code></td><td>A 32-bit <code>reg</code> that the AXI read channel returns when <code>ARADDR</code> matches</td></tr>
 </table>
