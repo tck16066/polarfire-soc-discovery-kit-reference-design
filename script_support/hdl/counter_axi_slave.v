@@ -6,7 +6,8 @@
 // (asserted ARREADY but never produced RVALID/BVALID). The working DMA controller
 // handles bursts — this now does too, so it behaves like the DMA/LSRAM.
 //
-// Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW), 0x0C HEARTBEAT (RO, @ACLK)
+// Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
+//            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
 //
 // Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
 // the final beat. Unmapped single-beat reads -> SLVERR; burst filler -> OKAY/0.
@@ -16,6 +17,8 @@
 module counter_axi_slave (
     input  wire        ACLK,
     input  wire        ARESETn,
+
+    output wire        IRQ,            // level interrupt -> MSS_INT_F2M[1] (PLIC 119)
 
     input  wire [7:0]  AWID,
     input  wire [31:0] AWADDR,
@@ -67,9 +70,10 @@ module counter_axi_slave (
     output wire [0:0]  RUSER
 );
 
-    localparam [7:0] REG_COUNTER   = 8'h00;
-    localparam [7:0] REG_BASE      = 8'h04;
-    localparam [7:0] REG_HEARTBEAT = 8'h0C;
+    localparam [7:0] REG_COUNTER    = 8'h00;
+    localparam [7:0] REG_BASE       = 8'h04;
+    localparam [7:0] REG_IRQ_STATUS = 8'h08;   // IRQ pending (RO; write-1-to-clear)
+    localparam [7:0] REG_HEARTBEAT  = 8'h0C;
     localparam [1:0] RESP_OKAY   = 2'b00;
     localparam [1:0] RESP_SLVERR = 2'b10;   // AXI: SLVERR=10 (2'b01 is EXOKAY)
 
@@ -87,6 +91,7 @@ module counter_axi_slave (
     reg [31:0] counter;
     reg [31:0] heartbeat;
     reg [31:0] base;
+    reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             counter   <= 32'd0;
@@ -141,6 +146,7 @@ module counter_axi_slave (
                 case (r_addr[7:0])
                     REG_COUNTER:   begin r_data <= base + counter;   r_resp <= RESP_OKAY;   end
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
+                    REG_IRQ_STATUS: begin r_data <= {31'd0, irq_pending}; r_resp <= RESP_OKAY; end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
                     default:       begin r_data <= 32'd0;
                                          r_resp <= r_issingle ? RESP_SLVERR : RESP_OKAY; end
@@ -189,8 +195,9 @@ module counter_axi_slave (
             if (aw_accept) begin
                 w_addr     <= AWADDR;
                 wid_latch  <= AWID;
-                w_start_ok <= (AWADDR[7:0] == REG_COUNTER) ||
-                              (AWADDR[7:0] == REG_BASE)    ||
+                w_start_ok <= (AWADDR[7:0] == REG_COUNTER)    ||
+                              (AWADDR[7:0] == REG_BASE)       ||
+                              (AWADDR[7:0] == REG_IRQ_STATUS) ||
                               (AWADDR[7:0] == REG_HEARTBEAT);
                 wr_busy    <= 1'b1;
             end
@@ -219,6 +226,25 @@ module counter_axi_slave (
     assign BRESP  = b_resp;
     assign BVALID = b_valid;
     assign BUSER  = buser_r;
+
+    // ================= Interrupt (level, held until serviced) =================
+    // MSS TRM: an H2F interrupt source must remain asserted until it is serviced, so
+    // IRQ is a level, not a pulse. irq_pending is set by each 1 Hz increment and
+    // cleared by a write-1-to-clear to REG_IRQ_STATUS. The set dominates a concurrent
+    // clear so no increment is lost. The PLIC + the driver's request_irq() provide the
+    // enable, so no counter-side enable mask is needed; IRQ is simply the pending level.
+    wire irq_status_w1c = w_accept && (w_addr[7:0] == REG_IRQ_STATUS) && WSTRB[0] && WDATA[0];
+
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            irq_pending <= 1'b0;
+        end else begin
+            if (tick_1hz)            irq_pending <= 1'b1;
+            else if (irq_status_w1c) irq_pending <= 1'b0;
+        end
+    end
+
+    assign IRQ = irq_pending;
 
     // ================= sim dump =================
     // synthesis translate_off

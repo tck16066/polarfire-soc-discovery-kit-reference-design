@@ -34,6 +34,7 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_RREADY}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WLAST} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WVALID} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {DMA_CONTROLLER_IRQ} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {COUNTER_IRQ} -port_direction {OUT}
 
 
 # Create top level Bus Ports
@@ -231,6 +232,7 @@ sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instan
 sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"COUNTER_AXI_SLAVE:IRQ" "COUNTER_IRQ" }
 
 
 # Add bus interface net connections

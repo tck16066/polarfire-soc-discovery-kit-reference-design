@@ -175,7 +175,6 @@ sd_create_pin_slices -sd_name ${sd_name} -pin_name {MSS_WRAPPER_0:MSS_INT_F2M} -
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {MSS_WRAPPER_0:MSS_INT_F2M} -pin_slices {[61:61]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {MSS_WRAPPER_0:MSS_INT_F2M} -pin_slices {[62:62]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {MSS_WRAPPER_0:MSS_INT_F2M} -pin_slices {[63:63]}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {MSS_WRAPPER_0:MSS_INT_F2M[1:1]} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {MSS_WRAPPER_0:MSS_INT_F2M[5:5]} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {MSS_WRAPPER_0:MSS_INT_F2M[58:16]} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {MSS_WRAPPER_0:GPIO_2_F2M_24} -value {GND}
@@ -257,6 +256,7 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP6" "MSS_WRAPPER_0:GPIO_2_F2M
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP7" "MSS_WRAPPER_0:GPIO_2_F2M_27" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP8" "MSS_WRAPPER_0:GPIO_2_F2M_28" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_0_PERIPHERALS_0:DMA_CONTROLLER_IRQ" "MSS_WRAPPER_0:MSS_INT_F2M[2:2]" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_0_PERIPHERALS_0:COUNTER_IRQ" "MSS_WRAPPER_0:MSS_INT_F2M[1:1]" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:COREI2C_C0_SCL" "RPI_I2C_SCL" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:COREI2C_C0_SDA" "RPI_I2C_SDA" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:CORE_I2C_C0_INT" "MSS_WRAPPER_0:MSS_INT_F2M[4:4]" }

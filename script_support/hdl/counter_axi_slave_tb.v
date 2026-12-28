@@ -72,6 +72,7 @@ module counter_axi_slave_tb;
     wire        RVALID;
     reg         RREADY = 0;
     wire [0:0]  RUSER;
+    wire        IRQ;
 
     // =========================================================================
     // DUT instantiation
@@ -79,6 +80,7 @@ module counter_axi_slave_tb;
     counter_axi_slave dut (
         .ACLK(ACLK),
         .ARESETn(ARESETn),
+        .IRQ(IRQ),
         // AW
         .AWID(AWID), .AWADDR(AWADDR), .AWLEN(AWLEN), .AWSIZE(AWSIZE),
         .AWBURST(AWBURST), .AWLOCK(AWLOCK), .AWCACHE(AWCACHE), .AWPROT(AWPROT),
@@ -273,8 +275,8 @@ module counter_axi_slave_tb;
         // ---------------------------------------------------------------------
         // Test 4: Invalid address (should return SLVERR)
         // ---------------------------------------------------------------------
-        $display("Test 4: Invalid address (offset 0x08, should return SLVERR)");
-        axi_read(8'h00, 32'h08, read_data, read_resp, read_id, read_last);
+        $display("Test 4: Invalid address (offset 0x10, should return SLVERR)");
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
         if (read_resp !== 2'b10) begin
             $display("  FAIL: Read response should be SLVERR (10), got %b", read_resp);
             errors = errors + 1;
@@ -282,12 +284,40 @@ module counter_axi_slave_tb;
             $display("  PASS: Read response = SLVERR");
         end
 
-        axi_write(8'h00, 32'h08, 32'h12345678, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h10, 32'h12345678, 4'b1111, write_resp, write_id);
         if (write_resp !== 2'b10) begin
             $display("  FAIL: Write response should be SLVERR (10), got %b", write_resp);
             errors = errors + 1;
         end else begin
             $display("  PASS: Write response = SLVERR");
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 4b: IRQ status register (offset 0x08) - added with the IRQ feature
+        // ---------------------------------------------------------------------
+        $display("Test 4b: IRQ status register (offset 0x08)");
+        // No 1 Hz tick has occurred yet in sim, so pending must be 0 and IRQ low.
+        axi_read(8'h00, 32'h08, read_data, read_resp, read_id, read_last);
+        if (read_resp !== 2'b00) begin
+            $display("  FAIL: IRQ_STATUS read should be OKAY (00), got %b", read_resp);
+            errors = errors + 1;
+        end else if (read_data !== 32'd0) begin
+            $display("  FAIL: IRQ pending should be 0 after reset, got %0d", read_data);
+            errors = errors + 1;
+        end else if (IRQ !== 1'b0) begin
+            $display("  FAIL: IRQ output should be 0 while pending=0");
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: IRQ_STATUS reads 0, IRQ low, response OKAY");
+        end
+        // Write-1-to-clear returns OKAY (pending is already 0).
+        axi_write(8'h00, 32'h08, 32'h00000001, 4'b1111, write_resp, write_id);
+        if (write_resp !== 2'b00) begin
+            $display("  FAIL: IRQ_STATUS W1C write should be OKAY (00), got %b", write_resp);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: IRQ_STATUS W1C write returns OKAY");
         end
         $display("");
 

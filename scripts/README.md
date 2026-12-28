@@ -60,6 +60,7 @@ Positive check that a component is really in the build:
 |---|---|---|---|
 | `0x00` | COUNTER | RO | reads as BASE + free-running count (+1/s on top of BASE) |
 | `0x04` | BASE | RW | base offset; COUNTER reads as BASE + free-running |
+| `0x08` | IRQ_STATUS | RO/W1C | 1 = increment pending since last clear; write 1 clears. Drives the IRQ output: MSS_INT_F2M[1] -> PLIC 119 |
 | `0x0C` | HEARTBEAT | RO | free-running at the bus clock (liveness) |
 
 Diagnostic slave (slave3, `0x60030000`–`0x60030fff`): every read returns `0xCAFEBABE`.
@@ -69,6 +70,6 @@ Diagnostic slave (slave3, `0x60030000`–`0x60030fff`): every read returns `0xCA
 ```bash
 cd script_support/hdl
 iverilog -t null -Wall counter_axi_slave.v                       # lint
-iverilog -o sim counter_axi_slave.v counter_axi_slave_tb.v && vvp sim        # 13 checks
+iverilog -o sim counter_axi_slave.v counter_axi_slave_tb.v && vvp sim        # 15 checks
 iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v && vvp bsim # LEN=1 & LEN=3
 ```
