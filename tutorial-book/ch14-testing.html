@@ -104,22 +104,22 @@ iverilog -o counter_sim counter_axi_slave.v counter_axi_slave_tb.v && vvp counte
 # Layer 3: synthesis
 yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"</code></pre>
 
-<h2>The 7 tests</h2>
-<p>Our testbench verifies seven behaviors. Each targets a specific class of bug:</p>
+<h2>The counter testbench: 8 single-beat tests</h2>
+<p><code>counter_axi_slave_tb.v</code> verifies eight single-beat behaviors. Each targets a specific class of bug:</p>
 
 <table>
 <tr><th>#</th><th>Test</th><th>What it verifies</th><th>Bug class it would catch</th></tr>
 <tr><td>1</td><td>Reset behavior</td><td>COUNTER and BASE both read 0 after reset deassertion</td><td>Missing/broken reset; registers not initialized</td></tr>
 <tr><td>2</td><td>Base write/read</td><td>Write <code>0xDEADBEEF</code> to BASE, read it back</td><td>Write path broken; wrong address decode</td></tr>
 <tr><td>3</td><td>Counter write ignored</td><td>Write to COUNTER (0x00) returns OKAY but value unchanged</td><td>Read-only register accidentally writable</td></tr>
-<tr><td>4</td><td>Invalid address → SLVERR</td><td>Access offset 0x08 returns <code>SLVERR</code> on both read and write</td><td>Missing error response; bus would hang instead</td></tr>
+<tr><td>4</td><td>Invalid address → SLVERR</td><td>Access offset 0x10 returns <code>SLVERR</code> on both read and write</td><td>Missing error response; bus would hang instead</td></tr>
+<tr><td>4b</td><td>IRQ status (W1C)</td><td>Read 0x08 shows the pending bit; write 1 to clear it</td><td>Interrupt never asserts or never clears</td></tr>
 <tr><td>5</td><td>ID echo + RLAST</td><td><code>RID</code> echoes <code>ARID</code> (0xA5), <code>BID</code> echoes <code>AWID</code> (0x5A), <code>RLAST</code>=1</td><td>ID not echoed; burst/last signals wrong</td></tr>
 <tr><td>6</td><td>Byte strobes</td><td>Write with <code>WSTRB=0011</code> updates only bytes 0-1</td><td><code>WSTRB</code> ignored; multi-driven register</td></tr>
 <tr><td>7</td><td>Counter stability</td><td>Counter doesn't change over 1000 cycles (1 Hz confirmed)</td><td>Divider wrong; counter increments too fast</td></tr>
-<tr><td>8</td><td><b>Burst read</b> (<code>LEN=1</code>)</td><td>Two beats returned, addresses advancing, <code>RLAST</code> on beat 2 only</td><td>The bug that actually hung the board (see below)</td></tr>
 </table>
 
-<p>Current status on the Xeon: <span class="pass">ALL 8 PASS</span> (and the full burst testbench, 20+ assertions).</p>
+<p>The separate <code>counter_axi_slave_burst_tb.v</code> contains four burst tests (1, 2, 3, 3b).</p>
 
 <h2>Two real bugs the tests caught</h2>
 <p>This isn't theoretical. Tonight's rewrite surfaced two genuine bugs, and the testbench found both:</p>
@@ -141,7 +141,7 @@ yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"<
 
 <div class="hyp" style="border-left-color:#a33"><b>Why the tests didn't catch it:</b> the testbench's <code>axi_read</code> task drove <b>single-beat transactions</b> — it encoded the same assumption as the RTL ("a register read is one beat"). A test suite can only catch bugs in behaviours it exercises. When the design and the test come from the same mental model, that model's errors are invisible to both. This is the hardware analogue of mocking a library based on your own misunderstanding of it: the mock and the code agree, and reality doesn't.</div>
 
-<p><b>The fix, in both places:</b> the slave now honours <code>AxLEN</code> (emits/consumes <code>LEN+1</code> beats and marks the last with <code>AxLAST</code>), and the testbench gained a burst task and Test&nbsp;8. <b>When a test suite has never failed on hardware, ask what transaction shape it never sends.</b></p>
+<p><b>The fix, in both places:</b> the slave now honours <code>AxLEN</code> (emits/consumes <code>LEN+1</code> beats and marks the last with <code>AxLAST</code>), and the test suite gained a separate burst testbench with a burst-read task. <b>When a test suite has never failed on hardware, ask what transaction shape it never sends.</b></p>
 
 <h2>What testing can't do</h2>
 <p>Simulation is powerful but not complete. Be honest about the gaps:</p>

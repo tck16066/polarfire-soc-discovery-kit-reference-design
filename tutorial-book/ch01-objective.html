@@ -19,18 +19,19 @@
 <table>
 <tr><th>Stage</th><th>What it does</th><th>What it teaches</th></tr>
 <tr><td><b>1. Counter</b></td><td>A read-only register containing a counter the FPGA increments every second.</td><td>Writing AXI-slave RTL, integrating it into the SmartDesign, getting Linux to <code>readl()</code> it.</td></tr>
-<tr><td><b>2. Base register</b></td><td>A second, writable register: the base number the counter adds to. (Design decision recorded: a write <i>adds</i> the supplied value to the current base.)</td><td>AXI write channels (AW/W/B), <code>writel()</code>, read-modify semantics in hardware.</td></tr>
+<tr><td><b>2. Base register</b></td><td>A second, writable register: the base value added to the counter on reads. Writes replace the selected bytes.</td><td>AXI write channels (AW/W/B), <code>writel()</code>, byte strobes in hardware.</td></tr>
 <tr><td><b>3. DIP switch</b></td><td>A physical DIP switch determines whether the base register is writable. When disabled, writes are <b>rejected in hardware</b>, and the driver returns an error.</td><td>AXI error responses (<code>BRESP</code>), hardware-enforced permissions, propagating hardware failure to a Linux errno.</td></tr>
 </table>
 
 <h2>Register specification</h2>
 <table>
 <tr><th>Register</th><th>Access</th><th>Behavior</th></tr>
-<tr><td>COUNTER</td><td>Read-only</td><td>Monotonically increments once per second</td></tr>
-<tr><td>BASE</td><td>Read/write</td><td>A write adds the supplied value to the current base</td></tr>
-<tr><td>STATUS</td><td>Read-only</td><td>Reports whether writes are currently permitted (DIP switch state)</td></tr>
+<tr><td>COUNTER (0x00)</td><td>Read-only</td><td>Reads BASE + counter; counter increments once per second</td></tr>
+<tr><td>BASE (0x04)</td><td>Read/write</td><td>Byte-strobed replacement value</td></tr>
+<tr><td>IRQ_STATUS (0x08)</td><td>Read-only + W1C</td><td>Level-held interrupt pending bit</td></tr>
+<tr><td>HEARTBEAT (0x0C)</td><td>Read-only</td><td>Free-running at the bus clock</td></tr>
 </table>
-<p>Exact register offsets and widths were <b>deliberately left open</b> until the address map and integration mechanism were understood (see <a href="ch05-address-map.html">Chapter 5</a>).</p>
+<p>Current offsets and widths are fixed by the RTL; see <a href="ch05-address-map.html">Chapter 5</a> and the <a href="ch15-cookbook.html">cookbook</a>.</p>
 
 <div class="fact"><b>Resolved (Dec 13) — what stage 1 actually implements:</b> full <b>AXI4</b> (not AXI4-Lite), because the reference interconnect is full AXI4 and a 32-bit slave hanging off a 64-bit interconnect must still handle multi-beat <i>bursts</i> (see <a href="ch09-axi-slave-protocol.html">Chapter 9</a>). Registers, as built: <code>0x00</code> COUNTER (read-only, +1 per second); <code>0x04</code> BASE (read/write, a write <i>adds</i> to the current value); <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock — a liveness check, not part of the original spec). STATUS / DIP-switch gating is stage 3 and not yet built.</div>
 

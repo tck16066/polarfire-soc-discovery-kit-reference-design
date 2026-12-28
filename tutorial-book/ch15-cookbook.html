@@ -59,10 +59,10 @@ The branch view is <a href="https://github.com/tck16066/polarfire-soc-discovery-
 
 <div class="step"><h2 id="step-rtl">Step 1 — Write the RTL: <code>counter_axi_slave.v</code></h2>
 <p class="goal">Goal: a 32-bit register file that speaks AXI4 well enough that the CPU can read it, and that cannot hang the bus.</p></div>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl/counter_axi_slave.v">counter_axi_slave.v on GitHub</a> (235 lines). Three registers, one 1 Hz timebase, a burst-capable read path and a burst-capable write path. Read it top to bottom; every line is here.</p>
-<h3>1.1 Header and module contract (lines 1–16)</h3>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/hdl/counter_axi_slave.v">counter_axi_slave.v on GitHub</a> (261 lines). Four registers, one 1 Hz timebase, a burst-capable read path and a burst-capable write path. Read it top to bottom; every line is here.</p>
+<h3>1.1 Header and module contract (lines 1–17)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">1–12</td><td class="c"><pre>// counter_axi_slave.v  — burst-capable AXI4 slave (register file) + heartbeat
+<tr><td class="n">1–13</td><td class="c"><pre>// counter_axi_slave.v  — burst-capable AXI4 slave (register file) + heartbeat
 //
 // ROOT-CAUSE FIX: the MSS issues 64-bit AXI reads/writes. The CoreAXI4INTERCONNECT
 // splits these into a 2-beat burst (ARLEN=1 / AWLEN=1) for this 32-bit slave.
@@ -70,234 +70,259 @@ The branch view is <a href="https://github.com/tck16066/polarfire-soc-discovery-
 // (asserted ARREADY but never produced RVALID/BVALID). The working DMA controller
 // handles bursts — this now does too, so it behaves like the DMA/LSRAM.
 //
-// Registers: 0x00 COUNTER (RO, 1 Hz), 0x04 BASE (RW), 0x0C HEARTBEAT (RO, @ACLK)
+// Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
+//            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
 //
 // Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
 // the final beat. Unmapped single-beat reads -&gt; SLVERR; burst filler -&gt; OKAY/0.</pre></td><td class="note">File header. Every hardware file here opens by saying what it is and why it exists — you will read this at 2 a.m. six months from now.</td></tr>
-<tr><td class="n">14</td><td class="c"><pre>`default_nettype none</pre></td><td class="note"><code>`default_nettype none</code>: any undeclared identifier becomes a compile error instead of an implicit 1-bit wire. This is the single most valuable line in the file for a Verilog beginner; restore the default at line 235.</td></tr>
-<tr><td class="n">16</td><td class="c"><pre>module counter_axi_slave (</pre></td><td class="note">Module declaration — the port list is the contract that Chapter 13 wraps into a SmartDesign component.</td></tr>
+<tr><td class="n">15</td><td class="c"><pre>`default_nettype none</pre></td><td class="note"><code>`default_nettype none</code>: any undeclared identifier becomes a compile error instead of an implicit 1-bit wire. This is the single most valuable line in the file for a Verilog beginner; restore the default at line 261.</td></tr>
+<tr><td class="n">17</td><td class="c"><pre>module counter_axi_slave (</pre></td><td class="note">Module declaration — the port list is the contract that Chapter 13 wraps into a SmartDesign component.</td></tr>
 </table>
-<h3>1.2 The port list (lines 16–68)</h3>
+<h3>1.2 The port list (lines 17–71)</h3>
 <p>One signal per line, in channel order: AW, W, B, AR, R. The names and widths are not a style choice — they are the AXI4 interface definition, and the component wrapper in step 2 maps them by name. The table explains each signal once; the RTL bodies below refer back to them.</p><table class="sig"><tr><th>Line</th><th>Signal</th><th>Dir</th><th>Width</th><th>Meaning</th></tr>
-<tr><td class="n">17</td><td><code>ACLK</code></td><td>input</td><td>1</td><td>Bus clock (FIC_0_CLK, 125 MHz). Every register updates on its rising edge.</td></tr>
-<tr><td class="n">18</td><td><code>ARESETn</code></td><td>input</td><td>1</td><td>Active-low reset. Async assert, cleared to a known state; everything with state resets here.</td></tr>
-<tr><td class="n">20</td><td><code>AWID</code></td><td>input</td><td>[7:0]</td><td>Write-address transaction ID. Latched, echoed on BID so the interconnect can route the response.</td></tr>
-<tr><td class="n">21</td><td><code>AWADDR</code></td><td>input</td><td>[31:0]</td><td>Write byte address. Only [7:0] are decoded — the port itself is already address-decoded by the crossbar.</td></tr>
-<tr><td class="n">22</td><td><code>AWLEN</code></td><td>input</td><td>[7:0]</td><td>Burst length minus one: AWLEN+1 data beats will follow.</td></tr>
-<tr><td class="n">23</td><td><code>AWSIZE</code></td><td>input</td><td>[2:0]</td><td>Bytes per beat as a power of two (2 = 4 bytes).</td></tr>
-<tr><td class="n">24</td><td><code>AWBURST</code></td><td>input</td><td>[1:0]</td><td>Burst type. 01 = INCR: address advances by 4 each beat.</td></tr>
-<tr><td class="n">25</td><td><code>AWLOCK</code></td><td>input</td><td>1</td><td>Exclusive-access lock. Ignored — accepted only so the interface matches the BIF 1:1.</td></tr>
-<tr><td class="n">26</td><td><code>AWCACHE</code></td><td>input</td><td>[3:0]</td><td>Cacheability hints. Ignored: a register file has no cache behaviour.</td></tr>
-<tr><td class="n">27</td><td><code>AWPROT</code></td><td>input</td><td>[2:0]</td><td>Protection bits. Ignored: no privilege enforcement in this peripheral.</td></tr>
-<tr><td class="n">28</td><td><code>AWQOS</code></td><td>input</td><td>[3:0]</td><td>Quality-of-service hint. Ignored.</td></tr>
-<tr><td class="n">29</td><td><code>AWREGION</code></td><td>input</td><td>[3:0]</td><td>Region identifier. Ignored.</td></tr>
-<tr><td class="n">30</td><td><code>AWVALID</code></td><td>input</td><td>1</td><td>Master: "the write address above is valid".</td></tr>
-<tr><td class="n">31</td><td><code>AWREADY</code></td><td>output</td><td>1</td><td>Slave: "I can take an address now". Driven by !wr_busy.</td></tr>
-<tr><td class="n">32</td><td><code>AWUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored.</td></tr>
-<tr><td class="n">34</td><td><code>WDATA</code></td><td>input</td><td>[31:0]</td><td>Write data for the current beat.</td></tr>
-<tr><td class="n">35</td><td><code>WSTRB</code></td><td>input</td><td>[3:0]</td><td>Byte strobes: one bit per byte lane; only strobed bytes are written.</td></tr>
-<tr><td class="n">36</td><td><code>WLAST</code></td><td>input</td><td>1</td><td>Marks the final data beat of the burst.</td></tr>
-<tr><td class="n">37</td><td><code>WVALID</code></td><td>input</td><td>1</td><td>Master: "WDATA/WSTRB are valid this cycle".</td></tr>
-<tr><td class="n">38</td><td><code>WREADY</code></td><td>output</td><td>1</td><td>Slave: "I will consume this beat". Tied to wr_busy — see the write path.</td></tr>
-<tr><td class="n">39</td><td><code>WUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored.</td></tr>
-<tr><td class="n">41</td><td><code>BID</code></td><td>output</td><td>[7:0]</td><td>Write-response ID: the AWID of the write being acknowledged.</td></tr>
-<tr><td class="n">42</td><td><code>BRESP</code></td><td>output</td><td>[1:0]</td><td>Write response: 00 OKAY, 10 SLVERR.</td></tr>
-<tr><td class="n">43</td><td><code>BVALID</code></td><td>output</td><td>1</td><td>Slave: "the write response is valid".</td></tr>
-<tr><td class="n">44</td><td><code>BREADY</code></td><td>input</td><td>1</td><td>Master: "I can accept the response".</td></tr>
-<tr><td class="n">45</td><td><code>BUSER</code></td><td>output</td><td>[0:0]</td><td>User sideband. Tied to 0.</td></tr>
-<tr><td class="n">47</td><td><code>ARID</code></td><td>input</td><td>[7:0]</td><td>Read-address ID. Captured at the address handshake and echoed on every R beat.</td></tr>
-<tr><td class="n">48</td><td><code>ARADDR</code></td><td>input</td><td>[31:0]</td><td>Read byte address of the first beat.</td></tr>
-<tr><td class="n">49</td><td><code>ARLEN</code></td><td>input</td><td>[7:0]</td><td>Burst length minus one: ARLEN+1 beats will be returned.</td></tr>
-<tr><td class="n">50</td><td><code>ARSIZE</code></td><td>input</td><td>[2:0]</td><td>Bytes per beat (2 = 4 bytes).</td></tr>
-<tr><td class="n">51</td><td><code>ARBURST</code></td><td>input</td><td>[1:0]</td><td>Burst type. 01 = INCR: each beat's address is the previous + 4.</td></tr>
-<tr><td class="n">52</td><td><code>ARLOCK</code></td><td>input</td><td>1</td><td>Exclusive-access lock. Ignored.</td></tr>
-<tr><td class="n">53</td><td><code>ARCACHE</code></td><td>input</td><td>[3:0]</td><td>Cacheability hints. Ignored.</td></tr>
-<tr><td class="n">54</td><td><code>ARPROT</code></td><td>input</td><td>[2:0]</td><td>Protection bits. Ignored.</td></tr>
-<tr><td class="n">55</td><td><code>ARQOS</code></td><td>input</td><td>[3:0]</td><td>QoS hint. Ignored.</td></tr>
-<tr><td class="n">56</td><td><code>ARREGION</code></td><td>input</td><td>[3:0]</td><td>Region identifier. Ignored.</td></tr>
-<tr><td class="n">57</td><td><code>ARVALID</code></td><td>input</td><td>1</td><td>Master: "the read address above is valid".</td></tr>
-<tr><td class="n">58</td><td><code>ARREADY</code></td><td>output</td><td>1</td><td>Slave: "I can take an address now". Driven by !rd_busy.</td></tr>
-<tr><td class="n">59</td><td><code>ARUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored (RUSER is tied to 0).</td></tr>
-<tr><td class="n">61</td><td><code>RID</code></td><td>output</td><td>[7:0]</td><td>Read-response ID: echo of ARID, on every beat.</td></tr>
-<tr><td class="n">62</td><td><code>RDATA</code></td><td>output</td><td>[31:0]</td><td>Read data for this beat.</td></tr>
-<tr><td class="n">63</td><td><code>RRESP</code></td><td>output</td><td>[1:0]</td><td>Read response: 00 OKAY or 10 SLVERR.</td></tr>
-<tr><td class="n">64</td><td><code>RLAST</code></td><td>output</td><td>1</td><td>Asserted on the final beat of the burst.</td></tr>
-<tr><td class="n">65</td><td><code>RVALID</code></td><td>output</td><td>1</td><td>Slave: "this beat is valid".</td></tr>
-<tr><td class="n">66</td><td><code>RREADY</code></td><td>input</td><td>1</td><td>Master: "I accepted this beat".</td></tr>
-<tr><td class="n">67</td><td><code>RUSER</code></td><td>output</td><td>[0:0]</td><td>User sideband. Tied to 0.</td></tr>
+<tr><td class="n">18</td><td><code>ACLK</code></td><td>input</td><td>1</td><td>Bus clock (FIC_0_CLK, 125 MHz). Every register updates on its rising edge.</td></tr>
+<tr><td class="n">19</td><td><code>ARESETn</code></td><td>input</td><td>1</td><td>Active-low reset. Async assert, cleared to a known state; everything with state resets here.</td></tr>
+<tr><td class="n">21</td><td><code>IRQ</code></td><td>output</td><td>1</td><td>Level interrupt output (active-high). Asserted while a 1 Hz increment is pending; a write-1-to-clear to 0x08 clears it. Wired to MSS_INT_F2M[1] -> PLIC 119.</td></tr>
+<tr><td class="n">23</td><td><code>AWID</code></td><td>input</td><td>[7:0]</td><td>Write-address transaction ID. Latched, echoed on BID so the interconnect can route the response.</td></tr>
+<tr><td class="n">24</td><td><code>AWADDR</code></td><td>input</td><td>[31:0]</td><td>Write byte address. Only [7:0] are decoded — the port itself is already address-decoded by the crossbar.</td></tr>
+<tr><td class="n">25</td><td><code>AWLEN</code></td><td>input</td><td>[7:0]</td><td>Burst length minus one: AWLEN+1 data beats will follow.</td></tr>
+<tr><td class="n">26</td><td><code>AWSIZE</code></td><td>input</td><td>[2:0]</td><td>Bytes per beat as a power of two (2 = 4 bytes).</td></tr>
+<tr><td class="n">27</td><td><code>AWBURST</code></td><td>input</td><td>[1:0]</td><td>Burst type. 01 = INCR: address advances by 4 each beat.</td></tr>
+<tr><td class="n">28</td><td><code>AWLOCK</code></td><td>input</td><td>1</td><td>Exclusive-access lock. Ignored — accepted only so the interface matches the BIF 1:1.</td></tr>
+<tr><td class="n">29</td><td><code>AWCACHE</code></td><td>input</td><td>[3:0]</td><td>Cacheability hints. Ignored: a register file has no cache behaviour.</td></tr>
+<tr><td class="n">30</td><td><code>AWPROT</code></td><td>input</td><td>[2:0]</td><td>Protection bits. Ignored: no privilege enforcement in this peripheral.</td></tr>
+<tr><td class="n">31</td><td><code>AWQOS</code></td><td>input</td><td>[3:0]</td><td>Quality-of-service hint. Ignored.</td></tr>
+<tr><td class="n">32</td><td><code>AWREGION</code></td><td>input</td><td>[3:0]</td><td>Region identifier. Ignored.</td></tr>
+<tr><td class="n">33</td><td><code>AWVALID</code></td><td>input</td><td>1</td><td>Master: "the write address above is valid".</td></tr>
+<tr><td class="n">34</td><td><code>AWREADY</code></td><td>output</td><td>1</td><td>Slave: "I can take an address now". Driven by !wr_busy.</td></tr>
+<tr><td class="n">35</td><td><code>AWUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored.</td></tr>
+<tr><td class="n">37</td><td><code>WDATA</code></td><td>input</td><td>[31:0]</td><td>Write data for the current beat.</td></tr>
+<tr><td class="n">38</td><td><code>WSTRB</code></td><td>input</td><td>[3:0]</td><td>Byte strobes: one bit per byte lane; only strobed bytes are written.</td></tr>
+<tr><td class="n">39</td><td><code>WLAST</code></td><td>input</td><td>1</td><td>Marks the final data beat of the burst.</td></tr>
+<tr><td class="n">40</td><td><code>WVALID</code></td><td>input</td><td>1</td><td>Master: "WDATA/WSTRB are valid this cycle".</td></tr>
+<tr><td class="n">41</td><td><code>WREADY</code></td><td>output</td><td>1</td><td>Slave: "I will consume this beat". Tied to wr_busy — see the write path.</td></tr>
+<tr><td class="n">42</td><td><code>WUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored.</td></tr>
+<tr><td class="n">44</td><td><code>BID</code></td><td>output</td><td>[7:0]</td><td>Write-response ID: the AWID of the write being acknowledged.</td></tr>
+<tr><td class="n">45</td><td><code>BRESP</code></td><td>output</td><td>[1:0]</td><td>Write response: 00 OKAY, 10 SLVERR.</td></tr>
+<tr><td class="n">46</td><td><code>BVALID</code></td><td>output</td><td>1</td><td>Slave: "the write response is valid".</td></tr>
+<tr><td class="n">47</td><td><code>BREADY</code></td><td>input</td><td>1</td><td>Master: "I can accept the response".</td></tr>
+<tr><td class="n">48</td><td><code>BUSER</code></td><td>output</td><td>[0:0]</td><td>User sideband. Tied to 0.</td></tr>
+<tr><td class="n">50</td><td><code>ARID</code></td><td>input</td><td>[7:0]</td><td>Read-address ID. Captured at the address handshake and echoed on every R beat.</td></tr>
+<tr><td class="n">51</td><td><code>ARADDR</code></td><td>input</td><td>[31:0]</td><td>Read byte address of the first beat.</td></tr>
+<tr><td class="n">52</td><td><code>ARLEN</code></td><td>input</td><td>[7:0]</td><td>Burst length minus one: ARLEN+1 beats will be returned.</td></tr>
+<tr><td class="n">53</td><td><code>ARSIZE</code></td><td>input</td><td>[2:0]</td><td>Bytes per beat (2 = 4 bytes).</td></tr>
+<tr><td class="n">54</td><td><code>ARBURST</code></td><td>input</td><td>[1:0]</td><td>Burst type. 01 = INCR: each beat's address is the previous + 4.</td></tr>
+<tr><td class="n">55</td><td><code>ARLOCK</code></td><td>input</td><td>1</td><td>Exclusive-access lock. Ignored.</td></tr>
+<tr><td class="n">56</td><td><code>ARCACHE</code></td><td>input</td><td>[3:0]</td><td>Cacheability hints. Ignored.</td></tr>
+<tr><td class="n">57</td><td><code>ARPROT</code></td><td>input</td><td>[2:0]</td><td>Protection bits. Ignored.</td></tr>
+<tr><td class="n">58</td><td><code>ARQOS</code></td><td>input</td><td>[3:0]</td><td>QoS hint. Ignored.</td></tr>
+<tr><td class="n">59</td><td><code>ARREGION</code></td><td>input</td><td>[3:0]</td><td>Region identifier. Ignored.</td></tr>
+<tr><td class="n">60</td><td><code>ARVALID</code></td><td>input</td><td>1</td><td>Master: "the read address above is valid".</td></tr>
+<tr><td class="n">61</td><td><code>ARREADY</code></td><td>output</td><td>1</td><td>Slave: "I can take an address now". Driven by !rd_busy.</td></tr>
+<tr><td class="n">62</td><td><code>ARUSER</code></td><td>input</td><td>[0:0]</td><td>User sideband. Ignored (RUSER is tied to 0).</td></tr>
+<tr><td class="n">64</td><td><code>RID</code></td><td>output</td><td>[7:0]</td><td>Read-response ID: echo of ARID, on every beat.</td></tr>
+<tr><td class="n">65</td><td><code>RDATA</code></td><td>output</td><td>[31:0]</td><td>Read data for this beat.</td></tr>
+<tr><td class="n">66</td><td><code>RRESP</code></td><td>output</td><td>[1:0]</td><td>Read response: 00 OKAY or 10 SLVERR.</td></tr>
+<tr><td class="n">67</td><td><code>RLAST</code></td><td>output</td><td>1</td><td>Asserted on the final beat of the burst.</td></tr>
+<tr><td class="n">68</td><td><code>RVALID</code></td><td>output</td><td>1</td><td>Slave: "this beat is valid".</td></tr>
+<tr><td class="n">69</td><td><code>RREADY</code></td><td>input</td><td>1</td><td>Master: "I accepted this beat".</td></tr>
+<tr><td class="n">70</td><td><code>RUSER</code></td><td>output</td><td>[0:0]</td><td>User sideband. Tied to 0.</td></tr>
 </table>
-<h3>1.3 Register map and response codes (lines 70–74)</h3>
+<h3>1.3 Register map and response codes (lines 73–78)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">70</td><td class="c"><pre>    localparam [7:0] REG_COUNTER   = 8'h00;</pre></td><td class="note">Offset of COUNTER. Only the low byte matters: the crossbar already selected this slave by the upper bits.</td></tr>
-<tr><td class="n">71</td><td class="c"><pre>    localparam [7:0] REG_BASE      = 8'h04;</pre></td><td class="note">Offset of BASE. Writable; a write <b>adds</b> to the current value (stage 2).</td></tr>
-<tr><td class="n">72</td><td class="c"><pre>    localparam [7:0] REG_HEARTBEAT = 8'h0C;</pre></td><td class="note">Offset of HEARTBEAT: free-running at the bus clock. Not in the original spec — added because "counter reads 0" is ambiguous while "heartbeat frozen" is not.</td></tr>
-<tr><td class="n">73</td><td class="c"><pre>    localparam [1:0] RESP_OKAY   = 2'b00;</pre></td><td class="note">AXI OKAY response encoding (2 bits).</td></tr>
-<tr><td class="n">74</td><td class="c"><pre>    localparam [1:0] RESP_SLVERR = 2'b10;   // AXI: SLVERR=10 (2'b01 is EXOKAY)</pre></td><td class="note">SLVERR = <code>2'b10</code>. The first version used <code>2'b01</code>, which is actually EXOKAY — a real bug, caught while writing this book and fixed on 13 Dec.</td></tr>
+<tr><td class="n">73</td><td class="c"><pre>    localparam [7:0] REG_COUNTER    = 8'h00;</pre></td><td class="note">Offset of COUNTER. Only the low byte matters: the crossbar already selected this slave by the upper bits.</td></tr>
+<tr><td class="n">74</td><td class="c"><pre>    localparam [7:0] REG_BASE       = 8'h04;</pre></td><td class="note">Offset of BASE. Writable; a write <b>adds</b> to the current value (stage 2).</td></tr>
+<tr><td class="n">75</td><td class="c"><pre>    localparam [7:0] REG_IRQ_STATUS = 8'h08;   // IRQ pending (RO; write-1-to-clear)</pre></td><td class="note">The interrupt status offset — 0x08 was unmapped before this change. Reading it returns the pending bit; writing 1 with a byte strobe clears it (write-1-to-clear). The driver acknowledges the interrupt through this register.</td></tr>
+<tr><td class="n">76</td><td class="c"><pre>    localparam [7:0] REG_HEARTBEAT  = 8'h0C;</pre></td><td class="note">Offset of HEARTBEAT: free-running at the bus clock. Not in the original spec — added because "counter reads 0" is ambiguous while "heartbeat frozen" is not.</td></tr>
+<tr><td class="n">77</td><td class="c"><pre>    localparam [1:0] RESP_OKAY   = 2'b00;</pre></td><td class="note">AXI OKAY response encoding (2 bits).</td></tr>
+<tr><td class="n">78</td><td class="c"><pre>    localparam [1:0] RESP_SLVERR = 2'b10;   // AXI: SLVERR=10 (2'b01 is EXOKAY)</pre></td><td class="note">SLVERR = <code>2'b10</code>. The first version used <code>2'b01</code>, which is actually EXOKAY — a real bug, caught while writing this book and fixed on 13 Dec.</td></tr>
 </table>
-<h3>1.4 The 1 Hz timebase (lines 76–84)</h3>
+<h3>1.4 The 1 Hz timebase (lines 80–88)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">76</td><td class="c"><pre>    // ---------------- 1 Hz divider (125 MHz) ----------------</pre></td><td class="note"></td></tr>
-<tr><td class="n">77</td><td class="c"><pre>    localparam [26:0] CLK_DIV_MAX = 27'd125_000_000 - 1;</pre></td><td class="note">Terminal count: 125,000,000 − 1 clock edges = one second at 125 MHz. 27 bits is the smallest width that holds 134,217,728.</td></tr>
-<tr><td class="n">78</td><td class="c"><pre>    reg [26:0] clk_div;</pre></td><td class="note">The divider's state register.</td></tr>
-<tr><td class="n">79</td><td class="c"><pre>    wire tick_1hz = (clk_div == CLK_DIV_MAX);</pre></td><td class="note">Combinational equality: high for exactly one cycle per second. This is the "tick".</td></tr>
-<tr><td class="n">80</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note">All state updates on the rising edge; asynchronous, active-low reset.</td></tr>
-<tr><td class="n">81</td><td class="c"><pre>        if (!ARESETn) clk_div &lt;= 27'd0;</pre></td><td class="note">Reset the divider to zero.</td></tr>
-<tr><td class="n">82</td><td class="c"><pre>        else if (tick_1hz) clk_div &lt;= 27'd0;</pre></td><td class="note">Wrap at the terminal count — that wrap is the tick.</td></tr>
-<tr><td class="n">83</td><td class="c"><pre>        else clk_div &lt;= clk_div + 1'b1;</pre></td><td class="note">Otherwise count up by one.</td></tr>
-<tr><td class="n">84</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">80</td><td class="c"><pre>    // ---------------- 1 Hz divider (125 MHz) ----------------</pre></td><td class="note"></td></tr>
+<tr><td class="n">81</td><td class="c"><pre>    localparam [26:0] CLK_DIV_MAX = 27'd125_000_000 - 1;</pre></td><td class="note">Terminal count: 125,000,000 − 1 clock edges = one second at 125 MHz. 27 bits is the smallest width that holds 134,217,728.</td></tr>
+<tr><td class="n">82</td><td class="c"><pre>    reg [26:0] clk_div;</pre></td><td class="note">The divider's state register.</td></tr>
+<tr><td class="n">83</td><td class="c"><pre>    wire tick_1hz = (clk_div == CLK_DIV_MAX);</pre></td><td class="note">Combinational equality: high for exactly one cycle per second. This is the "tick".</td></tr>
+<tr><td class="n">84</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note">All state updates on the rising edge; asynchronous, active-low reset.</td></tr>
+<tr><td class="n">85</td><td class="c"><pre>        if (!ARESETn) clk_div &lt;= 27'd0;</pre></td><td class="note">Reset the divider to zero.</td></tr>
+<tr><td class="n">86</td><td class="c"><pre>        else if (tick_1hz) clk_div &lt;= 27'd0;</pre></td><td class="note">Wrap at the terminal count — that wrap is the tick.</td></tr>
+<tr><td class="n">87</td><td class="c"><pre>        else clk_div &lt;= clk_div + 1'b1;</pre></td><td class="note">Otherwise count up by one.</td></tr>
+<tr><td class="n">88</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
 </table>
-<h3>1.5 The registers (lines 86–98)</h3>
+<h3>1.5 The registers (lines 90–103)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">86</td><td class="c"><pre>    // ---------------- registers ----------------</pre></td><td class="note"></td></tr>
-<tr><td class="n">87</td><td class="c"><pre>    reg [31:0] counter;</pre></td><td class="note">COUNTER: 32 bits, read-only to software, incremented by the tick.</td></tr>
-<tr><td class="n">88</td><td class="c"><pre>    reg [31:0] heartbeat;</pre></td><td class="note">HEARTBEAT: increments every clock; any two reads differ.</td></tr>
-<tr><td class="n">89</td><td class="c"><pre>    reg [31:0] base;</pre></td><td class="note">BASE: read/write. Its reset and its writes live in the write block (lines 183/200) — still exactly one always block drives it, which is what matters.</td></tr>
-<tr><td class="n">90</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note">One block owns <code>counter</code> and <code>heartbeat</code>. Splitting a register across two always blocks is how you get a multi-driven net (Chapter 14, bug 1).</td></tr>
-<tr><td class="n">91</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note">Reset branch.</td></tr>
-<tr><td class="n">92</td><td class="c"><pre>            counter   &lt;= 32'd0;</pre></td><td class="note">Both registers clear on reset.</td></tr>
-<tr><td class="n">93</td><td class="c"><pre>            heartbeat &lt;= 32'd0;</pre></td><td class="note"></td></tr>
-<tr><td class="n">94</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">95</td><td class="c"><pre>            if (tick_1hz) counter &lt;= counter + 1'b1;</pre></td><td class="note">Count only on the 1 Hz tick. This line is the entire "counter" feature.</td></tr>
-<tr><td class="n">96</td><td class="c"><pre>            heartbeat &lt;= heartbeat + 1'b1;</pre></td><td class="note">Heartbeat counts every clock — free-running, unreadable as a constant.</td></tr>
-<tr><td class="n">97</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
-<tr><td class="n">98</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">90</td><td class="c"><pre>    // ---------------- registers ----------------</pre></td><td class="note"></td></tr>
+<tr><td class="n">91</td><td class="c"><pre>    reg [31:0] counter;</pre></td><td class="note">COUNTER: 32 bits, read-only to software, incremented by the tick.</td></tr>
+<tr><td class="n">92</td><td class="c"><pre>    reg [31:0] heartbeat;</pre></td><td class="note">HEARTBEAT: increments every clock; any two reads differ.</td></tr>
+<tr><td class="n">93</td><td class="c"><pre>    reg [31:0] base;</pre></td><td class="note">BASE: read/write. Its reset and its writes live in the write block (lines 189/207) — still exactly one always block drives it, which is what matters.</td></tr>
+<tr><td class="n">94</td><td class="c"><pre>    reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08</pre></td><td class="note">The interrupt state — a single bit, not a counter. Set by every 1 Hz increment and held until a write-1-to-clear to 0x08. Because it is held, a slow driver cannot miss an increment; this is the level that appears on the IRQ output.</td></tr>
+<tr><td class="n">95</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note">One block owns <code>counter</code> and <code>heartbeat</code>. Splitting a register across two always blocks is how you get a multi-driven net (Chapter 14, bug 1).</td></tr>
+<tr><td class="n">96</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note">Reset branch.</td></tr>
+<tr><td class="n">97</td><td class="c"><pre>            counter   &lt;= 32'd0;</pre></td><td class="note">Both registers clear on reset.</td></tr>
+<tr><td class="n">98</td><td class="c"><pre>            heartbeat &lt;= 32'd0;</pre></td><td class="note"></td></tr>
+<tr><td class="n">99</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">100</td><td class="c"><pre>            if (tick_1hz) counter &lt;= counter + 1'b1;</pre></td><td class="note">Count only on the 1 Hz tick. This line is the entire "counter" feature.</td></tr>
+<tr><td class="n">101</td><td class="c"><pre>            heartbeat &lt;= heartbeat + 1'b1;</pre></td><td class="note">Heartbeat counts every clock — free-running, unreadable as a constant.</td></tr>
+<tr><td class="n">102</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
+<tr><td class="n">103</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
 </table>
-<h3>1.6 Read path: address in, bursts out (lines 100–164)</h3>
+<h3>1.6 Read path: address in, bursts out (lines 105–170)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">100</td><td class="c"><pre>    // ================= READ path (burst-capable) =================</pre></td><td class="note"></td></tr>
-<tr><td class="n">101</td><td class="c"><pre>    assign ARREADY = !rd_busy;</pre></td><td class="note"><code>ARREADY = !rd_busy</code>: advertise readiness only when idle. Tying it high (as the first version did) lets a second address be consumed and silently dropped in the middle of a burst.</td></tr>
-<tr><td class="n">102</td><td class="c"><pre>    wire ar_accept   = ARVALID &amp;&amp; ARREADY;</pre></td><td class="note">An address is accepted when VALID and READY meet on a clock edge.</td></tr>
-<tr><td class="n">103</td><td class="c"><pre>    wire r_handshake = r_valid &amp;&amp; RREADY;</pre></td><td class="note">A read beat is transferred when RVALID and RREADY meet.</td></tr>
-<tr><td class="n">105</td><td class="c"><pre>    reg        rd_busy;      // a burst is in progress</pre></td><td class="note">High while a burst still owes beats. Blocks new addresses and drives ARREADY.</td></tr>
-<tr><td class="n">106</td><td class="c"><pre>    reg        r_valid;</pre></td><td class="note">Drives RVALID.</td></tr>
-<tr><td class="n">107</td><td class="c"><pre>    reg        r_last;</pre></td><td class="note">Drives RLAST (true only on the final beat).</td></tr>
-<tr><td class="n">108</td><td class="c"><pre>    reg [31:0] r_data;</pre></td><td class="note">Drives RDATA.</td></tr>
-<tr><td class="n">109</td><td class="c"><pre>    reg [1:0]  r_resp;</pre></td><td class="note">Drives RRESP.</td></tr>
-<tr><td class="n">110</td><td class="c"><pre>    reg [7:0]  rid_r;</pre></td><td class="note">Registered RID — the ARID echo.</td></tr>
-<tr><td class="n">111</td><td class="c"><pre>    reg [0:0]  ruser_r;</pre></td><td class="note">Registered RUSER. Unused, but every output must be driven.</td></tr>
-<tr><td class="n">112</td><td class="c"><pre>    reg [31:0] r_addr;</pre></td><td class="note">Address of the next beat; advances by 4.</td></tr>
-<tr><td class="n">113</td><td class="c"><pre>    reg [7:0]  r_cnt;        // beats remaining</pre></td><td class="note">Beats remaining, including the one about to be presented.</td></tr>
-<tr><td class="n">114</td><td class="c"><pre>    reg        r_issingle;   // ARLEN==0 at accept</pre></td><td class="note">Was this burst single-beat? Decides SLVERR vs OKAY for an unmapped offset.</td></tr>
-<tr><td class="n">115</td><td class="c"><pre>    reg [7:0]  arid_latch;</pre></td><td class="note">ARID captured at the address handshake; it must stay stable for every beat of the burst.</td></tr>
-<tr><td class="n">117</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">118</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">119</td><td class="c"><pre>            rd_busy &lt;= 1'b0; r_valid &lt;= 1'b0; r_last &lt;= 1'b0; r_data &lt;= 32'd0;</pre></td><td class="note">Reset every read-side register to a known state.</td></tr>
-<tr><td class="n">120</td><td class="c"><pre>            r_resp &lt;= RESP_OKAY; rid_r &lt;= 8'd0; ruser_r &lt;= 1'b0; r_addr &lt;= 32'd0;</pre></td><td class="note"></td></tr>
-<tr><td class="n">121</td><td class="c"><pre>            r_cnt &lt;= 8'd0; r_issingle &lt;= 1'b1; arid_latch &lt;= 8'd0;</pre></td><td class="note"></td></tr>
-<tr><td class="n">122</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">123</td><td class="c"><pre>            // clear RVALID after a handshake</pre></td><td class="note"></td></tr>
-<tr><td class="n">124</td><td class="c"><pre>            if (r_handshake) r_valid &lt;= 1'b0;</pre></td><td class="note">RVALID is a one-cycle pulse: drop it the cycle after the beat is taken.</td></tr>
-<tr><td class="n">126</td><td class="c"><pre>            // accept a new read address when idle</pre></td><td class="note"></td></tr>
-<tr><td class="n">127</td><td class="c"><pre>            if (ar_accept) begin</pre></td><td class="note">Accept a new read only when idle (ARREADY already enforces this; the check makes it explicit).</td></tr>
-<tr><td class="n">128</td><td class="c"><pre>                r_addr    &lt;= ARADDR;</pre></td><td class="note">Latch the start address.</td></tr>
-<tr><td class="n">129</td><td class="c"><pre>                r_cnt     &lt;= ARLEN + 8'd1;</pre></td><td class="note">LEN is "beats minus one", so store LEN+1.</td></tr>
-<tr><td class="n">130</td><td class="c"><pre>                arid_latch&lt;= ARID;</pre></td><td class="note">Latch the ID for echoing on every beat.</td></tr>
-<tr><td class="n">131</td><td class="c"><pre>                r_issingle&lt;= (ARLEN == 8'd0);</pre></td><td class="note">Remember whether it was single-beat — see line 146.</td></tr>
-<tr><td class="n">132</td><td class="c"><pre>                rd_busy   &lt;= 1'b1;</pre></td><td class="note">Mark busy until the last beat is presented.</td></tr>
-<tr><td class="n">133</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
-<tr><td class="n">135</td><td class="c"><pre>            // present the next beat</pre></td><td class="note"></td></tr>
-<tr><td class="n">136</td><td class="c"><pre>            if (rd_busy &amp;&amp; !r_valid) begin</pre></td><td class="note">Generate the next beat whenever we owe one and none is currently presented.</td></tr>
-<tr><td class="n">137</td><td class="c"><pre>                r_valid  &lt;= 1'b1;</pre></td><td class="note">Assert RVALID.</td></tr>
-<tr><td class="n">138</td><td class="c"><pre>                r_last   &lt;= (r_cnt == 8'd1);</pre></td><td class="note">RLAST exactly when one beat remains.</td></tr>
-<tr><td class="n">139</td><td class="c"><pre>                rid_r    &lt;= arid_latch;</pre></td><td class="note">Echo the ID on every beat.</td></tr>
-<tr><td class="n">140</td><td class="c"><pre>                ruser_r  &lt;= ARUSER;</pre></td><td class="note">Echo RUSER.</td></tr>
-<tr><td class="n">141</td><td class="c"><pre>                case (r_addr[7:0])</pre></td><td class="note">Decode the low byte of the beat address.</td></tr>
-<tr><td class="n">142</td><td class="c"><pre>                    REG_COUNTER:   begin r_data &lt;= counter;   r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">COUNTER answers with the counter value, OKAY.</td></tr>
-<tr><td class="n">143</td><td class="c"><pre>                    REG_BASE:      begin r_data &lt;= base;      r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">BASE answers with the base value, OKAY.</td></tr>
-<tr><td class="n">144</td><td class="c"><pre>                    REG_HEARTBEAT: begin r_data &lt;= heartbeat; r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">HEARTBEAT answers with the free-running value, OKAY.</td></tr>
-<tr><td class="n">145</td><td class="c"><pre>                    default:       begin r_data &lt;= 32'd0;</pre></td><td class="note">Unmapped offset: return zero…</td></tr>
-<tr><td class="n">146</td><td class="c"><pre>                                         r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY; end</pre></td><td class="note">…and pick the response. A lone access gets SLVERR (an honest error). A filler beat inside a longer burst gets OKAY, because the CPU may legitimately read past the end of the register block in one burst, and erroring mid-burst would abort the whole access.</td></tr>
-<tr><td class="n">147</td><td class="c"><pre>                endcase</pre></td><td class="note"></td></tr>
-<tr><td class="n">148</td><td class="c"><pre>                r_addr &lt;= r_addr + 32'd4;</pre></td><td class="note">Advance the beat address by 4 bytes (INCR, 32-bit beats).</td></tr>
-<tr><td class="n">149</td><td class="c"><pre>                if (r_cnt == 8'd1) begin</pre></td><td class="note">If this was the final beat…</td></tr>
-<tr><td class="n">150</td><td class="c"><pre>                    rd_busy &lt;= 1'b0;</pre></td><td class="note">…stop being busy…</td></tr>
-<tr><td class="n">151</td><td class="c"><pre>                    r_cnt   &lt;= 8'd0;</pre></td><td class="note">…and clear the count.</td></tr>
-<tr><td class="n">152</td><td class="c"><pre>                end else begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">153</td><td class="c"><pre>                    r_cnt &lt;= r_cnt - 8'd1;</pre></td><td class="note">Otherwise one fewer beat remains.</td></tr>
-<tr><td class="n">154</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
-<tr><td class="n">155</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
-<tr><td class="n">156</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
-<tr><td class="n">157</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
-<tr><td class="n">159</td><td class="c"><pre>    assign RID    = rid_r;</pre></td><td class="note">Drive the channel outputs from registers only — no combinational path from input to output, so timing is trivial and the interconnect sees a clean registered slave.</td></tr>
-<tr><td class="n">160</td><td class="c"><pre>    assign RDATA  = r_data;</pre></td><td class="note"></td></tr>
-<tr><td class="n">161</td><td class="c"><pre>    assign RRESP  = r_resp;</pre></td><td class="note"></td></tr>
-<tr><td class="n">162</td><td class="c"><pre>    assign RLAST  = r_last;</pre></td><td class="note"></td></tr>
-<tr><td class="n">163</td><td class="c"><pre>    assign RVALID = r_valid;</pre></td><td class="note"></td></tr>
-<tr><td class="n">164</td><td class="c"><pre>    assign RUSER  = ruser_r;</pre></td><td class="note"></td></tr>
+<tr><td class="n">105</td><td class="c"><pre>    // ================= READ path (burst-capable) =================</pre></td><td class="note"></td></tr>
+<tr><td class="n">106</td><td class="c"><pre>    assign ARREADY = !rd_busy;</pre></td><td class="note"><code>ARREADY = !rd_busy</code>: advertise readiness only when idle. Tying it high (as the first version did) lets a second address be consumed and silently dropped in the middle of a burst.</td></tr>
+<tr><td class="n">107</td><td class="c"><pre>    wire ar_accept   = ARVALID &amp;&amp; ARREADY;</pre></td><td class="note">An address is accepted when VALID and READY meet on a clock edge.</td></tr>
+<tr><td class="n">108</td><td class="c"><pre>    wire r_handshake = r_valid &amp;&amp; RREADY;</pre></td><td class="note">A read beat is transferred when RVALID and RREADY meet.</td></tr>
+<tr><td class="n">110</td><td class="c"><pre>    reg        rd_busy;      // a burst is in progress</pre></td><td class="note">High while a burst still owes beats. Blocks new addresses and drives ARREADY.</td></tr>
+<tr><td class="n">111</td><td class="c"><pre>    reg        r_valid;</pre></td><td class="note">Drives RVALID.</td></tr>
+<tr><td class="n">112</td><td class="c"><pre>    reg        r_last;</pre></td><td class="note">Drives RLAST (true only on the final beat).</td></tr>
+<tr><td class="n">113</td><td class="c"><pre>    reg [31:0] r_data;</pre></td><td class="note">Drives RDATA.</td></tr>
+<tr><td class="n">114</td><td class="c"><pre>    reg [1:0]  r_resp;</pre></td><td class="note">Drives RRESP.</td></tr>
+<tr><td class="n">115</td><td class="c"><pre>    reg [7:0]  rid_r;</pre></td><td class="note">Registered RID — the ARID echo.</td></tr>
+<tr><td class="n">116</td><td class="c"><pre>    reg [0:0]  ruser_r;</pre></td><td class="note">Registered RUSER. Unused, but every output must be driven.</td></tr>
+<tr><td class="n">117</td><td class="c"><pre>    reg [31:0] r_addr;</pre></td><td class="note">Address of the next beat; advances by 4.</td></tr>
+<tr><td class="n">118</td><td class="c"><pre>    reg [7:0]  r_cnt;        // beats remaining</pre></td><td class="note">Beats remaining, including the one about to be presented.</td></tr>
+<tr><td class="n">119</td><td class="c"><pre>    reg        r_issingle;   // ARLEN==0 at accept</pre></td><td class="note">Was this burst single-beat? Decides SLVERR vs OKAY for an unmapped offset.</td></tr>
+<tr><td class="n">120</td><td class="c"><pre>    reg [7:0]  arid_latch;</pre></td><td class="note">ARID captured at the address handshake; it must stay stable for every beat of the burst.</td></tr>
+<tr><td class="n">122</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">123</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">124</td><td class="c"><pre>            rd_busy &lt;= 1'b0; r_valid &lt;= 1'b0; r_last &lt;= 1'b0; r_data &lt;= 32'd0;</pre></td><td class="note">Reset every read-side register to a known state.</td></tr>
+<tr><td class="n">125</td><td class="c"><pre>            r_resp &lt;= RESP_OKAY; rid_r &lt;= 8'd0; ruser_r &lt;= 1'b0; r_addr &lt;= 32'd0;</pre></td><td class="note"></td></tr>
+<tr><td class="n">126</td><td class="c"><pre>            r_cnt &lt;= 8'd0; r_issingle &lt;= 1'b1; arid_latch &lt;= 8'd0;</pre></td><td class="note"></td></tr>
+<tr><td class="n">127</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">128</td><td class="c"><pre>            // clear RVALID after a handshake</pre></td><td class="note"></td></tr>
+<tr><td class="n">129</td><td class="c"><pre>            if (r_handshake) r_valid &lt;= 1'b0;</pre></td><td class="note">RVALID is a one-cycle pulse: drop it the cycle after the beat is taken.</td></tr>
+<tr><td class="n">131</td><td class="c"><pre>            // accept a new read address when idle</pre></td><td class="note"></td></tr>
+<tr><td class="n">132</td><td class="c"><pre>            if (ar_accept) begin</pre></td><td class="note">Accept a new read only when idle (ARREADY already enforces this; the check makes it explicit).</td></tr>
+<tr><td class="n">133</td><td class="c"><pre>                r_addr    &lt;= ARADDR;</pre></td><td class="note">Latch the start address.</td></tr>
+<tr><td class="n">134</td><td class="c"><pre>                r_cnt     &lt;= ARLEN + 8'd1;</pre></td><td class="note">LEN is "beats minus one", so store LEN+1.</td></tr>
+<tr><td class="n">135</td><td class="c"><pre>                arid_latch&lt;= ARID;</pre></td><td class="note">Latch the ID for echoing on every beat.</td></tr>
+<tr><td class="n">136</td><td class="c"><pre>                r_issingle&lt;= (ARLEN == 8'd0);</pre></td><td class="note">Remember whether it was single-beat — see line 152.</td></tr>
+<tr><td class="n">137</td><td class="c"><pre>                rd_busy   &lt;= 1'b1;</pre></td><td class="note">Mark busy until the last beat is presented.</td></tr>
+<tr><td class="n">138</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
+<tr><td class="n">140</td><td class="c"><pre>            // present the next beat</pre></td><td class="note"></td></tr>
+<tr><td class="n">141</td><td class="c"><pre>            if (rd_busy &amp;&amp; !r_valid) begin</pre></td><td class="note">Generate the next beat whenever we owe one and none is currently presented.</td></tr>
+<tr><td class="n">142</td><td class="c"><pre>                r_valid  &lt;= 1'b1;</pre></td><td class="note">Assert RVALID.</td></tr>
+<tr><td class="n">143</td><td class="c"><pre>                r_last   &lt;= (r_cnt == 8'd1);</pre></td><td class="note">RLAST exactly when one beat remains.</td></tr>
+<tr><td class="n">144</td><td class="c"><pre>                rid_r    &lt;= arid_latch;</pre></td><td class="note">Echo the ID on every beat.</td></tr>
+<tr><td class="n">145</td><td class="c"><pre>                ruser_r  &lt;= ARUSER;</pre></td><td class="note">Echo RUSER.</td></tr>
+<tr><td class="n">146</td><td class="c"><pre>                case (r_addr[7:0])</pre></td><td class="note">Decode the low byte of the beat address.</td></tr>
+<tr><td class="n">147</td><td class="c"><pre>                    REG_COUNTER:   begin r_data &lt;= base + counter;   r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">COUNTER answers with the counter value, OKAY.</td></tr>
+<tr><td class="n">148</td><td class="c"><pre>                    REG_BASE:      begin r_data &lt;= base;      r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">BASE answers with the base value, OKAY.</td></tr>
+<tr><td class="n">149</td><td class="c"><pre>                    REG_IRQ_STATUS: begin r_data &lt;= {31'd0, irq_pending}; r_resp &lt;= RESP_OKAY; end</pre></td><td class="note">Reading 0x08 returns the pending bit in bit 0; the upper 31 bits read as 0. Always OKAY — unlike a read of an unmapped single-beat address, this offset is valid.</td></tr>
+<tr><td class="n">150</td><td class="c"><pre>                    REG_HEARTBEAT: begin r_data &lt;= heartbeat; r_resp &lt;= RESP_OKAY;   end</pre></td><td class="note">HEARTBEAT answers with the free-running value, OKAY.</td></tr>
+<tr><td class="n">151</td><td class="c"><pre>                    default:       begin r_data &lt;= 32'd0;</pre></td><td class="note">Unmapped offset: return zero…</td></tr>
+<tr><td class="n">152</td><td class="c"><pre>                                         r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY; end</pre></td><td class="note">…and pick the response. A lone access gets SLVERR (an honest error). A filler beat inside a longer burst gets OKAY, because the CPU may legitimately read past the end of the register block in one burst, and erroring mid-burst would abort the whole access.</td></tr>
+<tr><td class="n">153</td><td class="c"><pre>                endcase</pre></td><td class="note"></td></tr>
+<tr><td class="n">154</td><td class="c"><pre>                r_addr &lt;= r_addr + 32'd4;</pre></td><td class="note">Advance the beat address by 4 bytes (INCR, 32-bit beats).</td></tr>
+<tr><td class="n">155</td><td class="c"><pre>                if (r_cnt == 8'd1) begin</pre></td><td class="note">If this was the final beat…</td></tr>
+<tr><td class="n">156</td><td class="c"><pre>                    rd_busy &lt;= 1'b0;</pre></td><td class="note">…stop being busy…</td></tr>
+<tr><td class="n">157</td><td class="c"><pre>                    r_cnt   &lt;= 8'd0;</pre></td><td class="note">…and clear the count.</td></tr>
+<tr><td class="n">158</td><td class="c"><pre>                end else begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">159</td><td class="c"><pre>                    r_cnt &lt;= r_cnt - 8'd1;</pre></td><td class="note">Otherwise one fewer beat remains.</td></tr>
+<tr><td class="n">160</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
+<tr><td class="n">161</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
+<tr><td class="n">162</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
+<tr><td class="n">163</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">165</td><td class="c"><pre>    assign RID    = rid_r;</pre></td><td class="note">Drive the channel outputs from registers only — no combinational path from input to output, so timing is trivial and the interconnect sees a clean registered slave.</td></tr>
+<tr><td class="n">166</td><td class="c"><pre>    assign RDATA  = r_data;</pre></td><td class="note"></td></tr>
+<tr><td class="n">167</td><td class="c"><pre>    assign RRESP  = r_resp;</pre></td><td class="note"></td></tr>
+<tr><td class="n">168</td><td class="c"><pre>    assign RLAST  = r_last;</pre></td><td class="note"></td></tr>
+<tr><td class="n">169</td><td class="c"><pre>    assign RVALID = r_valid;</pre></td><td class="note"></td></tr>
+<tr><td class="n">170</td><td class="c"><pre>    assign RUSER  = ruser_r;</pre></td><td class="note"></td></tr>
 </table>
-<h3>1.7 Write path: address, byte-strobed data, one response (lines 166–221)</h3>
+<h3>1.7 Write path: address, byte-strobed data, one response (lines 172–228)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">166</td><td class="c"><pre>    // ================= WRITE path (burst-capable) =================</pre></td><td class="note"></td></tr>
-<tr><td class="n">167</td><td class="c"><pre>    assign AWREADY = !wr_busy;</pre></td><td class="note"><code>AWREADY = !wr_busy</code>: accept an address only when not already collecting data.</td></tr>
-<tr><td class="n">168</td><td class="c"><pre>    assign WREADY  = wr_busy;</pre></td><td class="note"><code>WREADY = wr_busy</code>: take data beats only after an address is latched. This pairing is what stops a master that presents AW and W in the same cycle (legal AXI) from having its beat counted as sent and then dropped.</td></tr>
-<tr><td class="n">169</td><td class="c"><pre>    wire aw_accept = AWVALID &amp;&amp; AWREADY;</pre></td><td class="note">Address accepted when VALID/READY meet.</td></tr>
-<tr><td class="n">170</td><td class="c"><pre>    wire w_accept  = WVALID  &amp;&amp; WREADY;</pre></td><td class="note">Data beat accepted when VALID/READY meet.</td></tr>
-<tr><td class="n">172</td><td class="c"><pre>    reg        wr_busy;      // AW accepted, collecting W beats</pre></td><td class="note">High between the address handshake and WLAST.</td></tr>
-<tr><td class="n">173</td><td class="c"><pre>    reg [31:0] w_addr;       // current beat address</pre></td><td class="note">Address of the current data beat.</td></tr>
-<tr><td class="n">174</td><td class="c"><pre>    reg [7:0]  wid_latch;</pre></td><td class="note">AWID captured at the address handshake.</td></tr>
-<tr><td class="n">175</td><td class="c"><pre>    reg        w_start_ok;   // start address is a known register</pre></td><td class="note">Did the starting address name a register we implement? Decides OKAY vs SLVERR for the whole write.</td></tr>
-<tr><td class="n">176</td><td class="c"><pre>    reg        b_valid;</pre></td><td class="note">Drives BVALID.</td></tr>
-<tr><td class="n">177</td><td class="c"><pre>    reg [1:0]  b_resp;</pre></td><td class="note">Drives BRESP.</td></tr>
-<tr><td class="n">178</td><td class="c"><pre>    reg [7:0]  bid_r;</pre></td><td class="note">Drives BID.</td></tr>
-<tr><td class="n">179</td><td class="c"><pre>    reg [0:0]  buser_r;</pre></td><td class="note">Drives BUSER.</td></tr>
-<tr><td class="n">181</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">182</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">183</td><td class="c"><pre>            wr_busy &lt;= 1'b0; w_addr &lt;= 32'd0; wid_latch &lt;= 8'd0; base &lt;= 32'd0;</pre></td><td class="note">Reset. BASE resets here because this block is its only driver.</td></tr>
-<tr><td class="n">184</td><td class="c"><pre>            w_start_ok &lt;= 1'b1;</pre></td><td class="note">Optimistic default, corrected at every address handshake.</td></tr>
-<tr><td class="n">185</td><td class="c"><pre>            b_valid &lt;= 1'b0; b_resp &lt;= RESP_OKAY; bid_r &lt;= 8'd0; buser_r &lt;= 1'b0;</pre></td><td class="note"></td></tr>
-<tr><td class="n">186</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">187</td><td class="c"><pre>            b_valid &lt;= 1'b0;   // single-cycle B</pre></td><td class="note">The B response is a single-cycle pulse.</td></tr>
-<tr><td class="n">189</td><td class="c"><pre>            if (aw_accept) begin</pre></td><td class="note">Address handshake.</td></tr>
-<tr><td class="n">190</td><td class="c"><pre>                w_addr     &lt;= AWADDR;</pre></td><td class="note">Latch the beat address.</td></tr>
-<tr><td class="n">191</td><td class="c"><pre>                wid_latch  &lt;= AWID;</pre></td><td class="note">Latch the write ID.</td></tr>
-<tr><td class="n">192</td><td class="c"><pre>                w_start_ok &lt;= (AWADDR[7:0] == REG_COUNTER) ||</pre></td><td class="note">Does the start address decode? Line 192–194 is one expression across three lines.</td></tr>
-<tr><td class="n">193</td><td class="c"><pre>                              (AWADDR[7:0] == REG_BASE)    ||</pre></td><td class="note"></td></tr>
-<tr><td class="n">194</td><td class="c"><pre>                              (AWADDR[7:0] == REG_HEARTBEAT);</pre></td><td class="note"></td></tr>
-<tr><td class="n">195</td><td class="c"><pre>                wr_busy    &lt;= 1'b1;</pre></td><td class="note">Start collecting data beats.</td></tr>
-<tr><td class="n">196</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
-<tr><td class="n">198</td><td class="c"><pre>            if (w_accept) begin</pre></td><td class="note">Data-beat handshake.</td></tr>
-<tr><td class="n">199</td><td class="c"><pre>                // apply this W beat to the addressed register (base is RW)</pre></td><td class="note"></td></tr>
-<tr><td class="n">200</td><td class="c"><pre>                if (w_addr[7:0] == REG_BASE) begin</pre></td><td class="note">Only BASE is writable. Writes to COUNTER and HEARTBEAT are accepted and acknowledged OKAY but change nothing — that is what "read-only register" means at the bus level.</td></tr>
-<tr><td class="n">201</td><td class="c"><pre>                    if (WSTRB[0]) base[7:0]   &lt;= WDATA[7:0];</pre></td><td class="note">Apply only the bytes the master strobed. A byte store must not disturb the other lanes.</td></tr>
-<tr><td class="n">202</td><td class="c"><pre>                    if (WSTRB[1]) base[15:8]  &lt;= WDATA[15:8];</pre></td><td class="note"></td></tr>
-<tr><td class="n">203</td><td class="c"><pre>                    if (WSTRB[2]) base[23:16] &lt;= WDATA[23:16];</pre></td><td class="note"></td></tr>
-<tr><td class="n">204</td><td class="c"><pre>                    if (WSTRB[3]) base[31:24] &lt;= WDATA[31:24];</pre></td><td class="note"></td></tr>
-<tr><td class="n">205</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
-<tr><td class="n">206</td><td class="c"><pre>                w_addr &lt;= w_addr + 32'd4;</pre></td><td class="note">Advance to the next beat's address.</td></tr>
-<tr><td class="n">207</td><td class="c"><pre>                if (WLAST) begin</pre></td><td class="note">On the final data beat…</td></tr>
-<tr><td class="n">208</td><td class="c"><pre>                    wr_busy &lt;= 1'b0;</pre></td><td class="note">…stop collecting…</td></tr>
-<tr><td class="n">209</td><td class="c"><pre>                    b_valid &lt;= 1'b1;</pre></td><td class="note">…raise BVALID for one cycle…</td></tr>
-<tr><td class="n">210</td><td class="c"><pre>                    bid_r   &lt;= wid_latch;</pre></td><td class="note">…echo the write ID…</td></tr>
-<tr><td class="n">211</td><td class="c"><pre>                    buser_r &lt;= AWUSER;</pre></td><td class="note">…echo the user sideband…</td></tr>
-<tr><td class="n">212</td><td class="c"><pre>                    b_resp  &lt;= w_start_ok ? RESP_OKAY : RESP_SLVERR;</pre></td><td class="note">…and report OKAY if the start address decoded, SLVERR otherwise.</td></tr>
-<tr><td class="n">213</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
-<tr><td class="n">214</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
-<tr><td class="n">215</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
-<tr><td class="n">216</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
-<tr><td class="n">218</td><td class="c"><pre>    assign BID    = bid_r;</pre></td><td class="note">Drive the B channel from registers.</td></tr>
-<tr><td class="n">219</td><td class="c"><pre>    assign BRESP  = b_resp;</pre></td><td class="note"></td></tr>
-<tr><td class="n">220</td><td class="c"><pre>    assign BVALID = b_valid;</pre></td><td class="note"></td></tr>
-<tr><td class="n">221</td><td class="c"><pre>    assign BUSER  = buser_r;</pre></td><td class="note"></td></tr>
+<tr><td class="n">172</td><td class="c"><pre>    // ================= WRITE path (burst-capable) =================</pre></td><td class="note"></td></tr>
+<tr><td class="n">173</td><td class="c"><pre>    assign AWREADY = !wr_busy;</pre></td><td class="note"><code>AWREADY = !wr_busy</code>: accept an address only when not already collecting data.</td></tr>
+<tr><td class="n">174</td><td class="c"><pre>    assign WREADY  = wr_busy;</pre></td><td class="note"><code>WREADY = wr_busy</code>: take data beats only after an address is latched. This pairing is what stops a master that presents AW and W in the same cycle (legal AXI) from having its beat counted as sent and then dropped.</td></tr>
+<tr><td class="n">175</td><td class="c"><pre>    wire aw_accept = AWVALID &amp;&amp; AWREADY;</pre></td><td class="note">Address accepted when VALID/READY meet.</td></tr>
+<tr><td class="n">176</td><td class="c"><pre>    wire w_accept  = WVALID  &amp;&amp; WREADY;</pre></td><td class="note">Data beat accepted when VALID/READY meet.</td></tr>
+<tr><td class="n">178</td><td class="c"><pre>    reg        wr_busy;      // AW accepted, collecting W beats</pre></td><td class="note">High between the address handshake and WLAST.</td></tr>
+<tr><td class="n">179</td><td class="c"><pre>    reg [31:0] w_addr;       // current beat address</pre></td><td class="note">Address of the current data beat.</td></tr>
+<tr><td class="n">180</td><td class="c"><pre>    reg [7:0]  wid_latch;</pre></td><td class="note">AWID captured at the address handshake.</td></tr>
+<tr><td class="n">181</td><td class="c"><pre>    reg        w_start_ok;   // start address is a known register</pre></td><td class="note">Did the starting address name a register we implement? Decides OKAY vs SLVERR for the whole write.</td></tr>
+<tr><td class="n">182</td><td class="c"><pre>    reg        b_valid;</pre></td><td class="note">Drives BVALID.</td></tr>
+<tr><td class="n">183</td><td class="c"><pre>    reg [1:0]  b_resp;</pre></td><td class="note">Drives BRESP.</td></tr>
+<tr><td class="n">184</td><td class="c"><pre>    reg [7:0]  bid_r;</pre></td><td class="note">Drives BID.</td></tr>
+<tr><td class="n">185</td><td class="c"><pre>    reg [0:0]  buser_r;</pre></td><td class="note">Drives BUSER.</td></tr>
+<tr><td class="n">187</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">188</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">189</td><td class="c"><pre>            wr_busy &lt;= 1'b0; w_addr &lt;= 32'd0; wid_latch &lt;= 8'd0; base &lt;= 32'd0;</pre></td><td class="note">Reset. BASE resets here because this block is its only driver.</td></tr>
+<tr><td class="n">190</td><td class="c"><pre>            w_start_ok &lt;= 1'b1;</pre></td><td class="note">Optimistic default, corrected at every address handshake.</td></tr>
+<tr><td class="n">191</td><td class="c"><pre>            b_valid &lt;= 1'b0; b_resp &lt;= RESP_OKAY; bid_r &lt;= 8'd0; buser_r &lt;= 1'b0;</pre></td><td class="note"></td></tr>
+<tr><td class="n">192</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">193</td><td class="c"><pre>            b_valid &lt;= 1'b0;   // single-cycle B</pre></td><td class="note">The B response is a single-cycle pulse.</td></tr>
+<tr><td class="n">195</td><td class="c"><pre>            if (aw_accept) begin</pre></td><td class="note">Address handshake.</td></tr>
+<tr><td class="n">196</td><td class="c"><pre>                w_addr     &lt;= AWADDR;</pre></td><td class="note">Latch the beat address.</td></tr>
+<tr><td class="n">197</td><td class="c"><pre>                wid_latch  &lt;= AWID;</pre></td><td class="note">Latch the write ID.</td></tr>
+<tr><td class="n">198</td><td class="c"><pre>                w_start_ok &lt;= (AWADDR[7:0] == REG_COUNTER)    ||</pre></td><td class="note">Does the start address decode? Line 198–201 is one expression across four lines.</td></tr>
+<tr><td class="n">199</td><td class="c"><pre>                              (AWADDR[7:0] == REG_BASE)       ||</pre></td><td class="note"></td></tr>
+<tr><td class="n">200</td><td class="c"><pre>                              (AWADDR[7:0] == REG_IRQ_STATUS) ||</pre></td><td class="note"></td></tr>
+<tr><td class="n">201</td><td class="c"><pre>                              (AWADDR[7:0] == REG_HEARTBEAT);</pre></td><td class="note"></td></tr>
+<tr><td class="n">202</td><td class="c"><pre>                wr_busy    &lt;= 1'b1;</pre></td><td class="note">Start collecting data beats.</td></tr>
+<tr><td class="n">203</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
+<tr><td class="n">205</td><td class="c"><pre>            if (w_accept) begin</pre></td><td class="note">Data-beat handshake.</td></tr>
+<tr><td class="n">206</td><td class="c"><pre>                // apply this W beat to the addressed register (base is RW)</pre></td><td class="note"></td></tr>
+<tr><td class="n">207</td><td class="c"><pre>                if (w_addr[7:0] == REG_BASE) begin</pre></td><td class="note">Only BASE is writable. Writes to COUNTER and HEARTBEAT are accepted and acknowledged OKAY but change nothing — that is what "read-only register" means at the bus level.</td></tr>
+<tr><td class="n">208</td><td class="c"><pre>                    if (WSTRB[0]) base[7:0]   &lt;= WDATA[7:0];</pre></td><td class="note">Apply only the bytes the master strobed. A byte store must not disturb the other lanes.</td></tr>
+<tr><td class="n">209</td><td class="c"><pre>                    if (WSTRB[1]) base[15:8]  &lt;= WDATA[15:8];</pre></td><td class="note"></td></tr>
+<tr><td class="n">210</td><td class="c"><pre>                    if (WSTRB[2]) base[23:16] &lt;= WDATA[23:16];</pre></td><td class="note"></td></tr>
+<tr><td class="n">211</td><td class="c"><pre>                    if (WSTRB[3]) base[31:24] &lt;= WDATA[31:24];</pre></td><td class="note"></td></tr>
+<tr><td class="n">212</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
+<tr><td class="n">213</td><td class="c"><pre>                w_addr &lt;= w_addr + 32'd4;</pre></td><td class="note">Advance to the next beat's address.</td></tr>
+<tr><td class="n">214</td><td class="c"><pre>                if (WLAST) begin</pre></td><td class="note">On the final data beat…</td></tr>
+<tr><td class="n">215</td><td class="c"><pre>                    wr_busy &lt;= 1'b0;</pre></td><td class="note">…stop collecting…</td></tr>
+<tr><td class="n">216</td><td class="c"><pre>                    b_valid &lt;= 1'b1;</pre></td><td class="note">…raise BVALID for one cycle…</td></tr>
+<tr><td class="n">217</td><td class="c"><pre>                    bid_r   &lt;= wid_latch;</pre></td><td class="note">…echo the write ID…</td></tr>
+<tr><td class="n">218</td><td class="c"><pre>                    buser_r &lt;= AWUSER;</pre></td><td class="note">…echo the user sideband…</td></tr>
+<tr><td class="n">219</td><td class="c"><pre>                    b_resp  &lt;= w_start_ok ? RESP_OKAY : RESP_SLVERR;</pre></td><td class="note">…and report OKAY if the start address decoded, SLVERR otherwise.</td></tr>
+<tr><td class="n">220</td><td class="c"><pre>                end</pre></td><td class="note"></td></tr>
+<tr><td class="n">221</td><td class="c"><pre>            end</pre></td><td class="note"></td></tr>
+<tr><td class="n">222</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
+<tr><td class="n">223</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">225</td><td class="c"><pre>    assign BID    = bid_r;</pre></td><td class="note">Drive the B channel from registers.</td></tr>
+<tr><td class="n">226</td><td class="c"><pre>    assign BRESP  = b_resp;</pre></td><td class="note"></td></tr>
+<tr><td class="n">227</td><td class="c"><pre>    assign BVALID = b_valid;</pre></td><td class="note"></td></tr>
+<tr><td class="n">228</td><td class="c"><pre>    assign BUSER  = buser_r;</pre></td><td class="note"></td></tr>
 </table>
-<h3>1.8 Simulation-only block and file end (lines 223–235)</h3>
+<h3>1.8 The interrupt: a level held until it is serviced (lines 230–247)</h3>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">223–224</td><td class="c"><pre>    // ================= sim dump =================
+<tr><td class="n">230–235</td><td class="c"><pre>    // ================= Interrupt (level, held until serviced) =================
+    // MSS TRM: an H2F interrupt source must remain asserted until it is serviced, so
+    // IRQ is a level, not a pulse. irq_pending is set by each 1 Hz increment and
+    // cleared by a write-1-to-clear to REG_IRQ_STATUS. The set dominates a concurrent
+    // clear so no increment is lost. The PLIC + the driver's request_irq() provide the
+    // enable, so no counter-side enable mask is needed; IRQ is simply the pending level.</pre></td><td class="note">The interrupt block. Three ideas carry it: IRQ is a level, not a pulse (the MSS TRM requires a source to stay asserted until it is serviced); irq_pending is set by each increment and cleared only by software; and the set dominates a simultaneous clear, so an increment arriving in the same cycle as a clear is never lost. Enable comes from the PLIC and the driver, so there is no counter-side enable mask.</td></tr>
+<tr><td class="n">236</td><td class="c"><pre>    wire irq_status_w1c = w_accept &amp;&amp; (w_addr[7:0] == REG_IRQ_STATUS) &amp;&amp; WSTRB[0] &amp;&amp; WDATA[0];</pre></td><td class="note">The write-1-to-clear condition: a write beat that is accepted (w_accept), targets 0x08, has byte strobe 0 set, and data bit 0 set. Only that exact write clears the pending bit.</td></tr>
+<tr><td class="n">238</td><td class="c"><pre>    always @(posedge ACLK or negedge ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">239</td><td class="c"><pre>        if (!ARESETn) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">240</td><td class="c"><pre>            irq_pending &lt;= 1'b0;</pre></td><td class="note"></td></tr>
+<tr><td class="n">241</td><td class="c"><pre>        end else begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">242</td><td class="c"><pre>            if (tick_1hz)            irq_pending &lt;= 1'b1;</pre></td><td class="note"></td></tr>
+<tr><td class="n">243</td><td class="c"><pre>            else if (irq_status_w1c) irq_pending &lt;= 1'b0;</pre></td><td class="note">The clear branch. Note the order: the set (tick_1hz) is tested first, so when an increment and a clear coincide, the set wins and the bit stays high — the next poll still sees it. That is the set-dominates-clear guarantee.</td></tr>
+<tr><td class="n">244</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
+<tr><td class="n">245</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">247</td><td class="c"><pre>    assign IRQ = irq_pending;</pre></td><td class="note">IRQ is simply the pending level — no pulse shaping, no enable mask. It drives MSS_INT_F2M[1], which the PLIC presents as IRQ 119.</td></tr>
+</table>
+<h3>1.9 Simulation-only block and file end (lines 249–261)</h3>
+<table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
+<tr><td class="n">249–250</td><td class="c"><pre>    // ================= sim dump =================
     // synthesis translate_off</pre></td><td class="note"></td></tr>
-<tr><td class="n">225</td><td class="c"><pre>    initial begin</pre></td><td class="note">Simulation-only VCD dump, fenced by <code>synthesis translate_off/on</code> so it can never reach the netlist; enabled with <code>+dump</code>.</td></tr>
-<tr><td class="n">226</td><td class="c"><pre>        if ($test$plusargs("dump")) begin</pre></td><td class="note"></td></tr>
-<tr><td class="n">227</td><td class="c"><pre>            $dumpfile("counter_axi_slave.vcd");</pre></td><td class="note"></td></tr>
-<tr><td class="n">228</td><td class="c"><pre>            $dumpvars(0, counter_axi_slave);</pre></td><td class="note"></td></tr>
-<tr><td class="n">229</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
-<tr><td class="n">230</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
-<tr><td class="n">231</td><td class="c"><pre>    // synthesis translate_on</pre></td><td class="note"></td></tr>
-<tr><td class="n">233</td><td class="c"><pre>endmodule</pre></td><td class="note">End of module.</td></tr>
-<tr><td class="n">235</td><td class="c"><pre>`default_nettype wire</pre></td><td class="note">Restore the default nettype so files compiled after this one are unaffected.</td></tr>
+<tr><td class="n">251</td><td class="c"><pre>    initial begin</pre></td><td class="note">Simulation-only VCD dump, fenced by <code>synthesis translate_off/on</code> so it can never reach the netlist; enabled with <code>+dump</code>.</td></tr>
+<tr><td class="n">252</td><td class="c"><pre>        if ($test$plusargs("dump")) begin</pre></td><td class="note"></td></tr>
+<tr><td class="n">253</td><td class="c"><pre>            $dumpfile("counter_axi_slave.vcd");</pre></td><td class="note"></td></tr>
+<tr><td class="n">254</td><td class="c"><pre>            $dumpvars(0, counter_axi_slave);</pre></td><td class="note"></td></tr>
+<tr><td class="n">255</td><td class="c"><pre>        end</pre></td><td class="note"></td></tr>
+<tr><td class="n">256</td><td class="c"><pre>    end</pre></td><td class="note"></td></tr>
+<tr><td class="n">257</td><td class="c"><pre>    // synthesis translate_on</pre></td><td class="note"></td></tr>
+<tr><td class="n">259</td><td class="c"><pre>endmodule</pre></td><td class="note">End of module.</td></tr>
+<tr><td class="n">261</td><td class="c"><pre>`default_nettype wire</pre></td><td class="note">Restore the default nettype so files compiled after this one are unaffected.</td></tr>
 </table>
 <div class="check"><b>Check before moving on:</b> <code>iverilog -t null -Wall counter_axi_slave.v</code> exits 0.
 Then run both testbenches (step 9). If the RTL is wrong, every later step faithfully builds the wrong thing — and you will spend the time in the least debuggable layer.</div>
 <div class="step"><h2 id="step-import">Step 2 — Register the files: <code>hdl_source.tcl</code> and the recursive Tcl</h2>
 <p class="goal">Goal: make the tooling aware of the new files, in the two independent places it looks. Do this before wrapping: <code>create_hdl_core</code> can only see files that were imported.</p></div>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl_source.tcl">hdl_source.tcl</a> — the HDL manifest. Libero copies each listed file into the project; nothing is compiled yet.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/hdl_source.tcl">hdl_source.tcl</a> — the HDL manifest. Libero copies each listed file into the project; nothing is compiled yet.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>#Importing and Linking all the HDL source files used in the design</pre></td><td class="note">Comment: this file is the project's HDL manifest.</td></tr>
 <tr><td class="n">2</td><td class="c"><pre>import_files -library work -hdl_source hdl/apb_arbiter.v</pre></td><td class="note">The reference design's own APB arbiter.</td></tr>
@@ -305,7 +330,7 @@ Then run both testbenches (step 9). If the RTL is wrong, every later step faithf
 <tr><td class="n">4</td><td class="c"><pre>import_files -library work -hdl_source hdl/counter_axi_slave.v</pre></td><td class="note">Our counter. <b>If this line is missing, <code>create_hdl_core</code> fails with a misleading "you must specify the file parameter" error</b> — it means "file not in the project", not "bad Tcl".</td></tr>
 <tr><td class="n">5</td><td class="c"><pre>import_files -library work -hdl_source hdl/debug_slave.v</pre></td><td class="note">The diagnostic slave. Same rule.</td></tr>
 </table>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/MPFS_DISCOVERY_KIT_recursive.tcl">MPFS_DISCOVERY_KIT_recursive.tcl</a> — the execution order. Component Tcls are only run if they are sourced here, and must come before the file that instantiates them.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/MPFS_DISCOVERY_KIT_recursive.tcl">MPFS_DISCOVERY_KIT_recursive.tcl</a> — the execution order. Component Tcls are only run if they are sourced here, and must come before the file that instantiates them.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1</td><td class="c"><pre>#This Tcl file sources other Tcl files to build the design(on which recursive export is run) in a bottom-up fashion</pre></td><td class="note">Recursive export: source every Tcl in dependency order, building bottom-up. This is the list the flow actually executes.</td></tr>
 <tr><td class="n">3</td><td class="c"><pre>#Sourcing the Tcl file in which all the HDL source files used in the design are imported or linked</pre></td><td class="note"></td></tr>
@@ -321,7 +346,7 @@ Then run both testbenches (step 9). If the RTL is wrong, every later step faithf
 <div class="check"><b>Check:</b> the synthesis log shows your file being read (<code>Reading file '…/hdl/counter_axi_slave.v'</code>) and the component being created. Both registrations are cheap; forgetting one is expensive because the error names the wrong thing.</div>
 <div class="step"><h2 id="step-wrap">Step 3 — Wrap it as a component: <code>COUNTER_AXI_SLAVE.tcl</code></h2>
 <p class="goal">Goal: turn a Verilog file into a block with a declared AXI interface, so the SmartDesign can place and wire it.</p></div>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/components/COUNTER_AXI_SLAVE.tcl">COUNTER_AXI_SLAVE.tcl on GitHub</a> (62 lines). Two commands do the work; the other 44 lines are the signal map.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/components/COUNTER_AXI_SLAVE.tcl">COUNTER_AXI_SLAVE.tcl on GitHub</a> (62 lines). Two commands do the work; the other 44 lines are the signal map.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1–13</td><td class="c"><pre># Counter AXI4 Slave — HDL Core Declaration (full AXI4)
 # Pattern: create_hdl_core + hdl_core_add_bif (from APB_PASS_THROUGH.tcl)
@@ -390,37 +415,38 @@ Then run both testbenches (step 9). If the RTL is wrong, every later step faithf
 If instead you see <i>"you must specify either the 'file' parameter…"</i>, the file is not in <code>hdl_source.tcl</code> — see step 2.</div>
 <div class="step"><h2 id="step-instantiate">Step 4 — Place and wire it: <code>FIC_0_PERIPHERALS.tcl</code></h2>
 <p class="goal">Goal: put the component inside the subsystem and connect clock, reset, and AXI.</p></div>
-<p>Excerpt from <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/components/FIC_0_PERIPHERALS.tcl#L218-L250">FIC_0_PERIPHERALS.tcl lines 218–250</a>. The surrounding lines are the reference design's existing components; the rows with explanations are the ones this project adds or edits.</p>
+<p>Excerpt from <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/components/FIC_0_PERIPHERALS.tcl#L219-L252">FIC_0_PERIPHERALS.tcl lines 219–252</a>. The surrounding lines are the reference design's existing components; the rows with explanations are the ones this project adds or edits.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
-<tr><td class="n">218</td><td class="c"><pre>sd_instantiate_component -sd_name ${sd_name} -component_name {MSS_LSRAM} -instance_name {MSS_LSRAM}</pre></td><td class="note"></td></tr>
-<tr><td class="n">222</td><td class="c"><pre># Add COUNTER_AXI_SLAVE instance (full AXI4 slave, connects to FIC0_INITIATOR slave2 @ 0x60020000)</pre></td><td class="note">Instantiate the counter. <b><code>sd_instantiate_hdl_core</code></b>, not <code>sd_instantiate_component</code>: components made with <code>create_hdl_core</code> use the hdl_core command. <code>-hdl_core_name</code> is the module name; <code>-instance_name</code> is what the wiring refers to.</td></tr>
-<tr><td class="n">223</td><td class="c"><pre>sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -instance_name {COUNTER_AXI_SLAVE}</pre></td><td class="note"></td></tr>
-<tr><td class="n">225</td><td class="c"><pre># DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)</pre></td><td class="note">Same for the diagnostic slave. Two identical blocks, two different addresses — the pattern repeats.</td></tr>
-<tr><td class="n">226</td><td class="c"><pre>sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}</pre></td><td class="note"></td></tr>
-<tr><td class="n">230</td><td class="c"><pre># Add scalar net connections</pre></td><td class="note"></td></tr>
-<tr><td class="n">231</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" }</pre></td><td class="note">Clock fan-out: one <code>ACLK</code> net to every component in the subsystem. Our slaves simply join the existing list.</td></tr>
-<tr><td class="n">232</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }</pre></td><td class="note">Reset fan-out. Note the case: the <b>net</b> is <code>ARESETN</code>; our <b>pin</b> is <code>ARESETn</code> (lowercase n) because that is how the Verilog port is spelled. Pin names are case-sensitive and must match the module exactly.</td></tr>
-<tr><td class="n">233</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">236</td><td class="c"><pre># Add bus interface net connections</pre></td><td class="note"></td></tr>
-<tr><td class="n">237</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"AXI4mmaster0" "FIC0_INITIATOR:AXI4mmaster0" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">238</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"AXI4mslave0" "DMA_INITIATOR:AXI4mslave0" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">239</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4InitiatorDMA_IF" "DMA_INITIATOR:AXI4mmaster0" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">240</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4TargetCtrl_IF" "FIC0_INITIATOR:AXI4mslave0" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">241</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave1" "MSS_LSRAM:AXI4_Slave" }</pre></td><td class="note"></td></tr>
-<tr><td class="n">242</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE" }</pre></td><td class="note">The actual AXI connection: interconnect slave port 2 to the counter's BIF. This single line is the data path the CPU uses at 0x60020000.</td></tr>
-<tr><td class="n">243</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave3" "DEBUG_SLAVE:AXI4SLAVE" }</pre></td><td class="note">Interconnect slave port 3 to the debug slave — the 0x60030000 tap.</td></tr>
-<tr><td class="n">245</td><td class="c"><pre># Re-enable auto promotion of pins of type 'pad'</pre></td><td class="note"></td></tr>
-<tr><td class="n">246</td><td class="c"><pre>auto_promote_pad_pins -promote_all 1</pre></td><td class="note"></td></tr>
-<tr><td class="n">247</td><td class="c"><pre># Save the smartDesign</pre></td><td class="note"></td></tr>
-<tr><td class="n">248</td><td class="c"><pre>save_smartdesign -sd_name ${sd_name}</pre></td><td class="note"></td></tr>
-<tr><td class="n">249</td><td class="c"><pre># Generate SmartDesign FIC_0_PERIPHERALS</pre></td><td class="note"></td></tr>
-<tr><td class="n">250</td><td class="c"><pre>generate_component -component_name ${sd_name}</pre></td><td class="note"></td></tr>
+<tr><td class="n">219</td><td class="c"><pre>sd_instantiate_component -sd_name ${sd_name} -component_name {MSS_LSRAM} -instance_name {MSS_LSRAM}</pre></td><td class="note"></td></tr>
+<tr><td class="n">223</td><td class="c"><pre># Add COUNTER_AXI_SLAVE instance (full AXI4 slave, connects to FIC0_INITIATOR slave2 @ 0x60020000)</pre></td><td class="note">Instantiate the counter. <b><code>sd_instantiate_hdl_core</code></b>, not <code>sd_instantiate_component</code>: components made with <code>create_hdl_core</code> use the hdl_core command. <code>-hdl_core_name</code> is the module name; <code>-instance_name</code> is what the wiring refers to.</td></tr>
+<tr><td class="n">224</td><td class="c"><pre>sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -instance_name {COUNTER_AXI_SLAVE}</pre></td><td class="note"></td></tr>
+<tr><td class="n">226</td><td class="c"><pre># DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)</pre></td><td class="note">Same for the diagnostic slave. Two identical blocks, two different addresses — the pattern repeats.</td></tr>
+<tr><td class="n">227</td><td class="c"><pre>sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}</pre></td><td class="note"></td></tr>
+<tr><td class="n">231</td><td class="c"><pre># Add scalar net connections</pre></td><td class="note"></td></tr>
+<tr><td class="n">232</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" }</pre></td><td class="note">Clock fan-out: one <code>ACLK</code> net to every component in the subsystem. Our slaves simply join the existing list.</td></tr>
+<tr><td class="n">233</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }</pre></td><td class="note">Reset fan-out. Note the case: the <b>net</b> is <code>ARESETN</code>; our <b>pin</b> is <code>ARESETn</code> (lowercase n) because that is how the Verilog port is spelled. Pin names are case-sensitive and must match the module exactly.</td></tr>
+<tr><td class="n">234</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">235</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"COUNTER_AXI_SLAVE:IRQ" "COUNTER_IRQ" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">238</td><td class="c"><pre># Add bus interface net connections</pre></td><td class="note"></td></tr>
+<tr><td class="n">239</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"AXI4mmaster0" "FIC0_INITIATOR:AXI4mmaster0" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">240</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"AXI4mslave0" "DMA_INITIATOR:AXI4mslave0" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">241</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4InitiatorDMA_IF" "DMA_INITIATOR:AXI4mmaster0" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">242</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4TargetCtrl_IF" "FIC0_INITIATOR:AXI4mslave0" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">243</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave1" "MSS_LSRAM:AXI4_Slave" }</pre></td><td class="note"></td></tr>
+<tr><td class="n">244</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE" }</pre></td><td class="note">The actual AXI connection: interconnect slave port 2 to the counter's BIF. This single line is the data path the CPU uses at 0x60020000.</td></tr>
+<tr><td class="n">245</td><td class="c"><pre>sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave3" "DEBUG_SLAVE:AXI4SLAVE" }</pre></td><td class="note">Interconnect slave port 3 to the debug slave — the 0x60030000 tap.</td></tr>
+<tr><td class="n">247</td><td class="c"><pre># Re-enable auto promotion of pins of type 'pad'</pre></td><td class="note"></td></tr>
+<tr><td class="n">248</td><td class="c"><pre>auto_promote_pad_pins -promote_all 1</pre></td><td class="note"></td></tr>
+<tr><td class="n">249</td><td class="c"><pre># Save the smartDesign</pre></td><td class="note"></td></tr>
+<tr><td class="n">250</td><td class="c"><pre>save_smartdesign -sd_name ${sd_name}</pre></td><td class="note"></td></tr>
+<tr><td class="n">251</td><td class="c"><pre># Generate SmartDesign FIC_0_PERIPHERALS</pre></td><td class="note"></td></tr>
+<tr><td class="n">252</td><td class="c"><pre>generate_component -component_name ${sd_name}</pre></td><td class="note"></td></tr>
 </table>
 <div class="check"><b>Check:</b> design generation completes without <code>SDCTRL05: Pin '' does not exist</code>.
 That error means the interconnect is exposing fewer ports than you are connecting — raise <code>NUM_SLAVES</code> (step 5).</div>
 <div class="step"><h2 id="step-address">Step 5 — Give the port an address: <code>FIC0_INITIATOR.tcl</code></h2>
 <p class="goal">Goal: make the crossbar decode 0x60020000 (counter) and 0x60030000 (debug) and physically expose those ports.</p></div>
-<p>Excerpt from <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/components/FIC0_INITIATOR.tcl#L1133-L1177">FIC0_INITIATOR.tcl lines 1133–1177</a>. This file is 1,461 lines of generated parameters; these are the only lines this project touches. The map is <b>identity</b>: the numbers here are the same numbers Linux uses (Chapter 11).</p>
+<p>Excerpt from <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/components/FIC0_INITIATOR.tcl#L1133-L1177">FIC0_INITIATOR.tcl lines 1133–1177</a>. This file is 1,461 lines of generated parameters; these are the only lines this project touches. The map is <b>identity</b>: the numbers here are the same numbers Linux uses (Chapter 11).</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1133</td><td class="c"><pre>"NUM_SLAVES:4"  \</pre></td><td class="note"><b>NUM_SLAVES</b>: how many slave ports the core physically exposes. The address table can configure 32, but only this many exist as connectable pins. We went 2 → 3 (counter) → 4 (debug). If <code>sd_connect_pins</code> reports <code>Pin '' does not exist</code>, this is the first thing to check.</td></tr>
 <tr><td class="n">1134</td><td class="c"><pre>"NUM_THREADS:4"  \</pre></td><td class="note">Threads for the crossbar's internal arbitration. Not related to build parallelism.</td></tr>
@@ -472,7 +498,7 @@ That error means the interconnect is exposing fewer ports than you are connectin
 (<code>grep -c AXI4mslave3</code> on the generated <code>FIC0_INITIATOR.v</code>). Configured address ranges alone do not create pins.</div>
 <div class="step"><h2 id="step-build">Step 6 — Build: <code>scripts/build_fpga.sh</code></h2>
 <p class="goal">Goal: three headless Libero stages, each with a check you can make in seconds.</p></div>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/scripts/build_fpga.sh">build_fpga.sh on GitHub</a> (59 lines). Run it on the build machine; the licence comes from the thinkpad.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/scripts/build_fpga.sh">build_fpga.sh on GitHub</a> (59 lines). Run it on the build machine; the licence comes from the thinkpad.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1–20</td><td class="c"><pre>#!/bin/bash
 # Headless Libero build for the counter design (three stages).
@@ -532,7 +558,7 @@ That error means the interconnect is exposing fewer ports than you are connectin
 <div class="check"><b>Checks, in order:</b> the log says <b>"Creating a new project"</b> (not "Opening project"); the synthesis log contains your module name; worst slack is positive (3.856 ns was recorded at the burst build; 125 MHz has an 8 ns period); a new <code>MPFS_DISCOVERY.job</code> exists with today's timestamp. If any of these is missing, stop — the board cannot tell you what the log already did.</div>
 <div class="step"><h2 id="step-flash">Step 7 — Flash: <code>scripts/flash_board.sh</code></h2>
 <p class="goal">Goal: write FABRIC + SNVM over JTAG and know it worked.</p></div>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/scripts/flash_board.sh">flash_board.sh on GitHub</a> (33 lines). Run it on the thinkpad, where the FlashPro5 is attached.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/scripts/flash_board.sh">flash_board.sh on GitHub</a> (33 lines). Run it on the thinkpad, where the FlashPro5 is attached.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1–9</td><td class="c"><pre>#!/bin/bash
 # Flash a Libero FPE .job to the MPFS Discovery Kit via FlashPro5.
@@ -543,13 +569,13 @@ That error means the interconnect is exposing fewer ports than you are connectin
 # Expect the board to reboot and SSH to drop for ~60-90 s.
 #
 # Usage:  ./scripts/flash_board.sh [/path/to/MPFS_DISCOVERY.job]</pre></td><td class="note"></td></tr>
-<tr><td class="n">10</td><td class="c"><pre>set -u</pre></td><td class="note">Bail on undefined variables — a typo in an override fails loudly instead of flashing nothing.</td></tr>
-<tr><td class="n">11</td><td class="c"><pre>JOB="${1:-$HOME/fpga/MPFS_DISCOVERY.job}"</pre></td><td class="note">Default job path; override with an argument or environment.</td></tr>
-<tr><td class="n">12</td><td class="c"><pre>LIBERO_BIN="${LIBERO_BIN:-/usr/local/microchip/Libero_SoC_2026.1/Libero_SoC/Designer/bin64}"</pre></td><td class="note">Libero's bin directory on the thinkpad.</td></tr>
-<tr><td class="n">13</td><td class="c"><pre>FPE_TCL="${FPE_TCL:-/usr/local/microchip/Libero_SoC_2026.1/SmartHLS/SmartHLS/examples/scripts/libero/FPExpress_program.tcl}"</pre></td><td class="note">The FPExpress Tcl driver. It ships with Libero's SmartHLS examples; it is the documented way to run FPExpress headless.</td></tr>
-<tr><td class="n">14</td><td class="c"><pre>WORKDIR="${WORKDIR:-$HOME/fpga/fpe_proj}"</pre></td><td class="note">Scratch directory for FPExpress's project files.</td></tr>
-<tr><td class="n">15</td><td class="c"><pre>LOG="${LOG:-${JOB%.job}_fpe.log}"</pre></td><td class="note">Log file, beside the job by default.</td></tr>
-<tr><td class="n">16</td><td class="c"><pre>export LM_LICENSE_FILE="${LM_LICENSE_FILE:-1702@localhost}"</pre></td><td class="note">Licence server for FPExpress — the one running on the thinkpad (port 1702).</td></tr>
+<tr><td class="n">10</td><td class="c"><pre>set -u</pre></td><td class="note">Default job path; override with an argument or environment.</td></tr>
+<tr><td class="n">11</td><td class="c"><pre>JOB="${1:-$HOME/fpga/MPFS_DISCOVERY.job}"</pre></td><td class="note">Libero's bin directory on the thinkpad.</td></tr>
+<tr><td class="n">12</td><td class="c"><pre>LIBERO_BIN="${LIBERO_BIN:-/usr/local/microchip/Libero_SoC_2026.1/Libero_SoC/Designer/bin64}"</pre></td><td class="note">The FPExpress Tcl driver. It ships with Libero's SmartHLS examples; it is the documented way to run FPExpress headless.</td></tr>
+<tr><td class="n">13</td><td class="c"><pre>FPE_TCL="${FPE_TCL:-/usr/local/microchip/Libero_SoC_2026.1/SmartHLS/SmartHLS/examples/scripts/libero/FPExpress_program.tcl}"</pre></td><td class="note">Scratch directory for FPExpress's project files.</td></tr>
+<tr><td class="n">14</td><td class="c"><pre>WORKDIR="${WORKDIR:-$HOME/fpga/fpe_proj}"</pre></td><td class="note">Log file, beside the job by default.</td></tr>
+<tr><td class="n">15</td><td class="c"><pre>LOG="${LOG:-${JOB%.job}_fpe.log}"</pre></td><td class="note">Licence for FPExpress, local to the thinkpad.</td></tr>
+<tr><td class="n">16</td><td class="c"><pre>export LM_LICENSE_FILE="${LM_LICENSE_FILE:-1702@localhost}"</pre></td><td class="note"></td></tr>
 <tr><td class="n">18</td><td class="c"><pre>if [ ! -f "$JOB" ];  then echo "job not found: $JOB" &gt;&amp;2; exit 1; fi</pre></td><td class="note"></td></tr>
 <tr><td class="n">19</td><td class="c"><pre>if [ ! -f "$FPE_TCL" ]; then echo "FPExpress script not found: $FPE_TCL" &gt;&amp;2; exit 1; fi</pre></td><td class="note"></td></tr>
 <tr><td class="n">21</td><td class="c"><pre>rm -rf "$WORKDIR"; mkdir -p "$WORKDIR"</pre></td><td class="note">Fresh scratch directory each run — FPExpress refuses to reuse one with stale state.</td></tr>
@@ -565,7 +591,7 @@ That error means the interconnect is exposing fewer ports than you are connectin
 <tr><td class="n">32</td><td class="c"><pre>    exit 1</pre></td><td class="note"></td></tr>
 <tr><td class="n">33</td><td class="c"><pre>fi</pre></td><td class="note"></td></tr>
 </table>
-<div class="check"><b>Check:</b> the log contains <code>PROGRAM PASSED</code>. The SoC resets as part of programming — expect the board to drop off the network and come back in 60–90 s. The script greps the log itself and exits 1 on anything else, so a zero exit code already means <code>PROGRAM PASSED</code> was found — but read the log anyway; it is the record of what was programmed.</div>
+<div class="check"><b>Check:</b> the log contains <code>PROGRAM PASSED</code>. The SoC resets as part of programming — expect the board to drop off the network and come back in 60–90 s. A missing <code>PROGRAM PASSED</code> is a failure even if the script exited 0.</div>
 <div class="step"><h2 id="step-verify">Step 8 — Verify from Linux</h2>
 <p class="goal">Goal: read the design from the running system, with tests that cannot be confused with each other.</p></div>
 <p>From the board (or via the thinkpad as jump host):</p>
@@ -580,7 +606,7 @@ devmem2 0x6002000C w     # expect a different value on every read (heartbeat)</c
 <tr><td>Reads a constant, or the wrong constant</td><td>Aliased memory or the wrong slave answered.</td><td>Confirm the address map; verify an out-of-range address does <b>not</b> answer.</td></tr>
 </table>
 <div class="check"><b>Power-cycle rule:</b> if the CPU is wedged, the only recovery is a power cycle (AXI has no timeout). <code>poweroff</code> will not run. Cut the plug only after this point, and never during an SD-card write if you can avoid it.</div>
-<div class="step"><h2 id="step-dt">Step 9 — Expose it to Linux: the device tree overlay</h2>
+<div class="step"><h2 id="step-dt">Device tree overlay</h2>
 <p class="goal">Goal: make the running kernel aware the device exists, so a driver can bind — without rebuilding the kernel image.</p></div>
 <p>Steps 1&ndash;8 put the hardware on the chip and proved it with <code>devmem2</code>, which pokes physical addresses directly and needs no device tree. The <b>driver</b> path is different: Linux only enumerates a device it finds in the device tree. The counter's slave2 window has no node in the shipped tree (verified Dec 18), so nothing binds until you add one. Two routes exist — a permanent edit of <code>mpfs-disco-kit-fabric.dtsi</code> (rebuild + reflash) or a <b>runtime overlay</b> applied through configfs. The overlay is the learning loop: no rebuild, gone at reboot, removable live.</p>
 <p>The full teaching — the overlay's structure, the label-vs-node-name hyphen trap, why a correct overlay still prints ten <code>dtc</code> warnings, and how to round-trip-verify the blob — is in <a href="ch07-linux-side.html#compile-overlay">Ch 7, "Compiling the overlay"</a>. The recipe, condensed:</p>
@@ -605,22 +631,22 @@ ls /sys/bus/platform/devices/ | grep 60020000   # -&gt; 60020000.tkemp-counter
 <div class="check"><b>Check:</b> the compile exits 0 (warnings are fine), the round-trip decompile shows your <code>reg</code> and <code>compatible</code>, and after the copy the platform device appears — for this node it is <code>60020000.tkemp-counter</code> (<code>&lt;unit-address&gt;.&lt;node-name&gt;</code>). Copy to the explicit <code>.../counter/dtbo</code> attribute path, not into the directory (that fails with Permission denied). It will <b>not</b> bind until a driver whose <code>of_device_id</code> table lists your <code>compatible</code> string is loaded — the overlay describes hardware; the driver claims it (Ch 12). Applying also prints <code>OF: overlay: WARNING: memory leak will occur if overlay removed, property: /__symbols__/...</code> — that is the <code>-@</code> symbol table touching the base tree's <code>/__symbols__</code> node, not your device; on this kernel nothing actually leaks (Ch 7, "The apply-time warning").</div>
 <div class="fact"><b>Verified on the board (Dec 19, 2026):</b> applied and removed live — <code>60020000.tkemp-counter</code> appeared (modalias <code>of:Ntkemp-counterT(null)Ctkemp,counter</code>) with no bound driver; <code>rmdir</code> detached it cleanly. Nothing persists across reboot.</div>
 
-<div class="step"><h2 id="step-test">Step 10 — Test without hardware</h2>
+<div class="step"><h2 id="step-test">Step 9 — Test without hardware</h2>
 <p class="goal">Goal: know the protocol logic is right before a 40-minute build.</p></div>
 <p>Two testbenches, both plain Verilog and iverilog:</p>
 <table>
 <tr><th>File</th><th>What it drives</th><th>What it catches</th></tr>
-<tr><td><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl/counter_axi_slave_tb.v">counter_axi_slave_tb.v</a></td>
-<td><code>axi_read</code>/<code>axi_write</code> tasks (lines 108, 139) issuing <b>single-beat</b> transactions; seven tests at lines 199, 227, 249, 271, 292, 321, 337.</td>
+<tr><td><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/hdl/counter_axi_slave_tb.v">counter_axi_slave_tb.v</a></td>
+<td><code>axi_read</code>/<code>axi_write</code> tasks (lines 110, 141) issuing <b>single-beat</b> transactions; eight tests at lines 201, 229, 251, 276, 297, 325, 354, 370.</td>
 <td>Reset values, write/read of BASE, writable-looking read-only registers, SLVERR on a bad offset, ID echo, RLAST, byte strobes, 1 Hz stability.</td></tr>
-<tr><td><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl/counter_axi_slave_burst_tb.v">counter_axi_slave_burst_tb.v</a></td>
-<td><code>axi_write1</code> + <code>axi_read_burst(len)</code> (lines 98, 120): LEN=1, LEN=0, and LEN=3 spanning an unmapped offset (tests at lines 163–172).</td>
+<tr><td><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/hdl/counter_axi_slave_burst_tb.v">counter_axi_slave_burst_tb.v</a></td>
+<td><code>axi_write1</code> + <code>axi_read_burst(len)</code> (lines 98, 120): LEN=1, LEN=0, and LEN=3 bursts spanning all four registers or an unmapped hole (tests at lines 163–179).</td>
 <td>Beat count, RLAST placement, RID echo, and the burst bug that single-beat tests cannot see.</td></tr>
 </table>
 <pre><code>cd script_support/hdl
 iverilog -o sim  counter_axi_slave.v counter_axi_slave_tb.v       &amp;&amp; vvp sim
 iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp bsim</code></pre>
-<div class="hyp"><b>The lesson this pair exists to teach:</b> the first testbench passed all thirteen of its checks while the hardware hung, because it only ever drove single beats — the same assumption the RTL made. A test suite and a design written from one mental model share that model's blind spots. When something passes in simulation and fails on silicon, ask <b>what transaction shape the tests never send</b>.</div>
+<div class="hyp"><b>The lesson this pair exists to teach:</b> the first testbench passed all of its checks while the hardware hung, because it only ever drove single beats — the same assumption the RTL made. A test suite and a design written from one mental model share that model's blind spots. When something passes in simulation and fails on silicon, ask <b>what transaction shape the tests never send</b>.</div>
 <h3>Adding a test</h3>
 <ol>
 <li>Copy an existing test block; keep the PASS/FAIL + <code>errors</code> counter pattern.</li>
@@ -628,10 +654,10 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 <li>Assert on both data <i>and</i> response/last/ID. A test that only checks data will miss protocol bugs.</li>
 <li>Run both benches; a new test that passes on a deliberately broken DUT is not a test.</li>
 </ol>
-<div class="step"><h2 id="step-repeat">Step 11 — The same recipe again: <code>debug_slave.v</code></h2>
+<div class="step"><h2 id="step-repeat">Step 10 — The same recipe again: <code>debug_slave.v</code></h2>
 <p class="goal">Goal: prove the pattern generalises by building a second slave from it — a diagnostic one.</p></div>
 <p>This slave exists to answer one question: <i>is our design on the chip at all?</i> It answers every read with <code>0xCAFEBABE</code>, at a fresh address, and cannot hang the bus. Same five files, same steps — that is the point of the cookbook.</p>
-<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/hdl/debug_slave.v">debug_slave.v on GitHub</a> (126 lines). Ports are identical to the counter, so they are not repeated here.</p>
+<p><a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/hdl/debug_slave.v">debug_slave.v on GitHub</a> (126 lines). Ports are identical to the counter, so they are not repeated here.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1–7</td><td class="c"><pre>// debug_slave.v - diagnostic "logic-analyzer" AXI4 slave.
 // Purpose: a SEPARATE always-responding slave at 0x60030000 (interconnect slave3)
@@ -752,7 +778,7 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 <tr><td class="n">124</td><td class="c"><pre>endmodule</pre></td><td class="note">End of module.</td></tr>
 <tr><td class="n">126</td><td class="c"><pre>`default_nettype wire</pre></td><td class="note">Restore the default nettype.</td></tr>
 </table>
-<p>Component: <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/ac33d0b/script_support/components/DEBUG_SLAVE.tcl">DEBUG_SLAVE.tcl</a> — identical shape to the counter's wrapper.</p>
+<p>Component: <a href="https://github.com/tck16066/polarfire-soc-discovery-kit-reference-design/blob/fe9054e/script_support/components/DEBUG_SLAVE.tcl">DEBUG_SLAVE.tcl</a> — identical shape to the counter's wrapper.</p>
 <table class="lines "><tr><th>Line</th><th>Code</th><th>What it does / why it is here</th></tr>
 <tr><td class="n">1–3</td><td class="c"><pre># DEBUG_SLAVE — diagnostic always-responding AXI4 slave (signature 0xCAFEBABE)
 # Mirrors COUNTER_AXI_SLAVE.tcl: create_hdl_core + hdl_core_add_bif (full AXI4 slave, 1:1 signal map).
@@ -765,7 +791,6 @@ iverilog -o bsim counter_axi_slave.v counter_axi_slave_burst_tb.v &amp;&amp; vvp
 </table>
 <div class="check"><b>Check:</b> same as the counter — lint, then <code>devmem2 0x60030000 w</code> returns exactly <code>0xCAFEBABE</code>.
 If an address <i>past</i> the block (0x60031000) also answers, you are seeing aliasing, not your slave.</div>
-
 <h2 id="yocto-layer">Step 11 — Permanent integration: your own Yocto layer</h2>
 <p class="goal">Goal: get the overlay built and deployed by the Yocto build, so the counter node is part of the shipped image — without modifying any vendor layer.</p>
 
@@ -1225,57 +1250,44 @@ A second boot shows <code>applied=2046ff...</code> and the same <code>want</code
 <li><code>switch_root /newroot /sbin/init</code> &rarr; systemd.</li>
 </ol>
 
-<h2 id="step-driver">Step 14 — Write the driver: platform driver + char device + sysfs</h2>
-<p class="goal">Goal: turn the unbound platform device into a usable one — a kernel module that maps the counter's registers, exposes <code>/dev/tkemp-counter</code> and a sysfs <code>counter</code> attribute, and loads at boot. Theory: <a href="ch07-linux-side.html#the-driver">Ch 7, "The platform driver"</a>.</p>
-<p>The driver is three small recipes in the custom layer (<code>~/fpga/src/meta-tkemp</code>): the module itself, a systemd unit that loads it at boot, and an addition to the image. Every listing below is embedded from the layer files on the build machine — re-read them there before trusting a copy here.</p>
+<div class="step"><h2 id="step-driver">Step 14 — Write the driver: platform driver + char device + sysfs</h2>
+<p class="goal">Goal: bind to the counter's device-tree node, map its registers, request IRQ 119, and expose read/write/ioctl/poll plus sysfs attributes.</p></div>
+<p>The authoritative sources are in <code>meta-tkemp</code>: <code>recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts</code> and <code>recipes-kernel/tkemp-counter/files/tkemp-counter.c</code>. The overlay adds the node and the PLIC interrupt; the driver maps the registers, requests the IRQ, and implements the char device.</p>
+<h3>Device-tree overlay</h3>
+<pre><code>/dts-v1/;
+/plugin/;
 
-<h3>14.1 The module recipe</h3>
-<p><code>recipes-kernel/tkemp-counter/tkemp-counter.bb</code> and its <code>files/Makefile</code>. <code>inherit module</code> is the OpenEmbedded class that builds an out-of-tree kernel module against the target kernel; the Makefile is the standard <code>obj-m</code> + <code>$(MAKE) -C $(KERNEL_SRC) M=$(SRC)</code> incantation. The license md5 comes from <code>${COMMON_LICENSE_DIR}</code>, not a downloaded file.</p>
-<pre><code>SUMMARY = "Platform driver + char device for the tkemp counter AXI slave"
-DESCRIPTION = "Out-of-tree kernel module exposing the counter's COUNTER/BASE/HEARTBEAT registers as /dev/tkemp-counter"
-LICENSE = "GPL-2.0-only"
-LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
-
-inherit module
-
-SRC_URI = "file://Makefile \
-           file://tkemp-counter.c \
-          "
-
-S = "${WORKDIR}"
-
-RPROVIDES:${PN} += "kernel-module-tkemp-counter"</code></pre>
-<pre><code>obj-m := tkemp-counter.o
-
-SRC := $(shell pwd)
-
-all:
-	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules
-
-modules_install:
-	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules_install
-
-clean:
-	rm -f *.o *~ core .depend .*.cmd *.ko *.mod.c
-	rm -f Module.markers Module.symvers modules.order
-	rm -rf .tmp_versions Modules.symvers</code></pre>
-
-<h3>14.2 The driver source</h3>
-<p><code>files/tkemp-counter.c</code> — the whole driver. The pieces that matter: the <code>of_device_id</code> match table (<code>"tkemp,counter"</code>, the same string as the overlay node), probe (<code>ioremap</code> + <code>platform_set_drvdata</code> + <code>misc_register</code>), the four file operations (note the <code>*ppos</code> EOF handling in <code>read()</code>), and the sysfs attribute group wired through <code>.dev_groups</code>.</p>
+/ {
+    fragment@0 {
+        target-path = "/fabric-bus@40000000";
+        __overlay__ {
+            tkemp-counter@60020000 {
+                compatible = "tkemp,counter";
+                reg = &lt;0x0 0x60020000 0x0 0x470&gt;;
+                interrupt-parent = &lt;&amp;plic&gt;;
+                interrupts = &lt;119&gt;; /* MSS_INT_F2M[1] -&gt; PLIC 118 + 1 */
+                status = "okay";
+            };
+        };
+    };
+};
+</code></pre>
+<h3>Platform driver</h3>
 <pre><code>// SPDX-License-Identifier: GPL-2.0-only
 /*
  * tkemp-counter.c - platform driver + char device for the tkemp counter AXI slave.
  *
  * Hardware: counter_axi_slave.v @ 0x60020000 (FIC0 slave2), compatible "tkemp,counter".
- *   0x00 COUNTER    RO  increments at 1 Hz
- *   0x04 BASE       RW  byte-strobed store (not yet added to counter - stage 2)
+ *   0x00 COUNTER    RO  reads as BASE + free-running count (1 Hz on top of BASE)
+ *   0x04 BASE       RW  base offset; byte-strobed store; sysfs "base" attr (RW) + char write
+ *   0x08 IRQ_STATUS RO  1 = increment pending since last W1C; write 1 clears (W1C)
  *   0x0C HEARTBEAT  RO  increments every ACLK (125 MHz) - liveness
  *
  * Char device /dev/tkemp-counter (misc):
  *   read()   -&gt; COUNTER as decimal ASCII (cat-friendly)
  *   write()  -&gt; BASE from decimal ASCII
  *   ioctl()  -&gt; binary u32 access to COUNTER/BASE/HEARTBEAT
- *   poll()   -&gt; stub; no interrupt source yet (see TODO)
+ *   poll()   -&gt; EPOLLIN|EPOLLRDNORM while an increment is pending (IRQ-driven)
  */
 
 #include &lt;linux/module.h&gt;
@@ -1285,6 +1297,7 @@ clean:
 #include &lt;linux/fs.h&gt;
 #include &lt;linux/uaccess.h&gt;
 #include &lt;linux/poll.h&gt;
+#include &lt;linux/interrupt.h&gt;
 #include &lt;linux/wait.h&gt;
 #include &lt;linux/slab.h&gt;
 #include &lt;linux/kernel.h&gt;
@@ -1296,6 +1309,7 @@ clean:
 
 #define REG_COUNTER    0x00
 #define REG_BASE       0x04
+#define REG_IRQ_STATUS 0x08
 #define REG_HEARTBEAT  0x0C
 
 #define TKEMP_IOC_MAGIC 'k'
@@ -1307,8 +1321,8 @@ clean:
 struct tkemp_counter {
     void __iomem      *regs;
     struct miscdevice  miscdev;
-    wait_queue_head_t  wq;   /* TODO: IRQ handler will wake this */
-    /* TODO: int irq; */
+    wait_queue_head_t  wq;   /* woken by the IRQ handler on each increment */
+    int                irq;
 };
 
 /* Single counter device in this system. */
@@ -1386,17 +1400,34 @@ static long tkemp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
     }
 }
 
+/*
+ * IRQ handler. The hardware IRQ is a held level: pending is set on each 1 Hz
+ * increment and cleared by W1C to 0x08. Acknowledging by writing 1 deasserts
+ * the line so the next increment can trigger again. If another tick lands
+ * before the clear takes effect, the RTL's set-dominates-clear re-sets
+ * pending and the line stays high - no increment is lost; at most events
+ * coalesce (read() returns the current count; userspace computes deltas).
+ */
+static irqreturn_t tkemp_irq_handler(int irq, void *dev_id)
+{
+    struct tkemp_counter *tc = dev_id;
+
+    writel(1, tc-&gt;regs + REG_IRQ_STATUS);
+    wake_up_interruptible(&amp;tc-&gt;wq);
+    return IRQ_HANDLED;
+}
+
 static unsigned int tkemp_poll(struct file *filp, struct poll_table_struct *wait)
 {
-    /* TODO: no interrupt source yet. When the hardware IRQ is wired:
-     *   - request_irq() in probe; handler calls wake_up_interruptible(&amp;tc-&gt;wq)
-     *   - poll_wait(filp, &amp;tc-&gt;wq, wait); here
-     *   - return POLLIN when an event is pending.
-     * For now there are no events, so report none.
-     */
-    (void)filp;
-    (void)wait;
-    return 0;
+    struct tkemp_counter *tc = filp-&gt;private_data;
+    unsigned int mask = 0;
+
+    poll_wait(filp, &amp;tc-&gt;wq, wait);
+    /* The hardware pending bit is the source of truth: set by the last
+     * increment, stays set until the handler W1Cs it. */
+    if (readl(tc-&gt;regs + REG_IRQ_STATUS) &amp; 1)
+        mask = EPOLLIN | EPOLLRDNORM;
+    return mask;
 }
 
 static int tkemp_open(struct inode *inode, struct file *filp)
@@ -1440,7 +1471,17 @@ static int tkemp_probe(struct platform_device *pdev)
         return PTR_ERR(tc-&gt;regs);
 
     init_waitqueue_head(&amp;tc-&gt;wq);
-    /* TODO: request_irq() here once the hardware interrupt is wired. */
+
+    tc-&gt;irq = platform_get_irq(pdev, 0);
+    if (tc-&gt;irq &lt; 0) {
+        dev_err(&amp;pdev-&gt;dev, "no interrupt resource (%d)\n", tc-&gt;irq);
+        return tc-&gt;irq;
+    }
+    ret = request_irq(tc-&gt;irq, tkemp_irq_handler, 0, "tkemp-counter", tc);
+    if (ret) {
+        dev_err(&amp;pdev-&gt;dev, "request_irq(%d) failed: %d\n", tc-&gt;irq, ret);
+        return ret;
+    }
 
     tc-&gt;miscdev.minor = MISC_DYNAMIC_MINOR;
     tc-&gt;miscdev.name  = "tkemp-counter";
@@ -1449,6 +1490,7 @@ static int tkemp_probe(struct platform_device *pdev)
     ret = misc_register(&amp;tc-&gt;miscdev);
     if (ret) {
         dev_err(&amp;pdev-&gt;dev, "misc_register failed: %d\n", ret);
+        free_irq(tc-&gt;irq, tc);
         return ret;
     }
 
@@ -1462,14 +1504,15 @@ static void tkemp_remove(struct platform_device *pdev)
 {
     struct tkemp_counter *tc = platform_get_drvdata(pdev);
 
-    /* TODO: free_irq() once the interrupt is wired. */
+    free_irq(tc-&gt;irq, tc);
     misc_deregister(&amp;tc-&gt;miscdev);
     tkemp_tc = NULL;
 }
 
 /*
- * sysfs: expose the counter as a cat-able read-only attribute at
- * /sys/bus/platform/devices/60020000.tkemp-counter/counter
+ * sysfs: expose COUNTER (read-only) and BASE (read-write) as
+ * cat-able attributes at
+ * /sys/bus/platform/devices/60020000.tkemp-counter/{counter,base}
  */
 static ssize_t counter_show(struct device *dev,
                 struct device_attribute *attr, char *buf)
@@ -1480,8 +1523,31 @@ static ssize_t counter_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(counter);
 
+static ssize_t base_show(struct device *dev,
+             struct device_attribute *attr, char *buf)
+{
+    struct tkemp_counter *tc = dev_get_drvdata(dev);
+
+    return sysfs_emit(buf, "%u\n", readl(tc-&gt;regs + REG_BASE));
+}
+
+static ssize_t base_store(struct device *dev,
+              struct device_attribute *attr,
+              const char *buf, size_t count)
+{
+    struct tkemp_counter *tc = dev_get_drvdata(dev);
+    unsigned int val;
+
+    if (kstrtouint(buf, 10, &amp;val))
+        return -EINVAL;
+    writel(val, tc-&gt;regs + REG_BASE);
+    return count;
+}
+static DEVICE_ATTR_RW(base);
+
 static struct attribute *tkemp_counter_attrs[] = {
     &amp;dev_attr_counter.attr,
+    &amp;dev_attr_base.attr,
     NULL,
 };
 
@@ -1513,90 +1579,14 @@ static struct platform_driver tkemp_driver = {
 module_platform_driver(tkemp_driver);
 
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("tkemp counter AXI slave: char device for COUNTER/BASE/HEARTBEAT");</code></pre>
-
-<h3>14.3 The boot-time load unit</h3>
-<p><code>recipes-kernel/tkemp-counter-load/tkemp-counter-load.bb</code> and <code>files/tkemp-counter-load.service</code>. The unit is a oneshot that runs <code>modprobe</code>, ordered <b>after</b> <code>counter-overlay.service</code> — the overlay must create the device before the driver can bind to it.</p>
-<pre><code>SUMMARY = "Auto-load the tkemp counter platform driver at boot"
-DESCRIPTION = "systemd oneshot that loads tkemp-counter after the counter device-tree overlay is applied"
-LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
-
-inherit systemd
-
-SRC_URI = "file://tkemp-counter-load.service"
-
-S = "${WORKDIR}"
-
-SYSTEMD_SERVICE:${PN} = "tkemp-counter-load.service"
-SYSTEMD_AUTO_ENABLE = "enable"
-
-RDEPENDS:${PN} += "kernel-module-tkemp-counter"
-
-do_install() {
-    install -d ${D}${systemd_system_unitdir}
-    install -m 0644 ${WORKDIR}/tkemp-counter-load.service ${D}${systemd_system_unitdir}/
-}</code></pre>
-<pre><code>[Unit]
-Description=Load the tkemp counter platform driver
-After=counter-overlay.service
-Wants=counter-overlay.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/sbin/modprobe tkemp-counter
-
-[Install]
-WantedBy=multi-user.target</code></pre>
-
-<h3>14.4 Add it to the image</h3>
-<p>The <code>mchp-base-image.bbappend</code> adds the module and the load unit to <code>IMAGE_INSTALL</code>. The unversioned name <code>kernel-module-tkemp-counter</code> resolves because the built package <code>Provides:</code> it — the <code>module</code> class names kernel packages with the kernel version appended (<code>kernel-module-tkemp-counter-&lt;kernelver&gt;</code>), and the unversioned name is the virtual it provides.</p>
-<pre><code>IMAGE_INSTALL:append = " counter-overlay kernel-module-tkemp-counter tkemp-counter-load"
-
-# Keep root's empty-password login working across a reflash: the vendor
-# local.conf sets EXTRA_USERS_PARAMS="passwd-expire root;", which writes
-# lastchg=0 into /etc/shadow.  OpenSSH treats that as an expired password
-# (auth_shadow_pwexpired -&gt; auth_restrict_session) and the console login
-# forces a password change.  Our hosts rely on passwordless root SSH.
-EXTRA_USERS_PARAMS:remove = "passwd-expire root;"
+MODULE_DESCRIPTION("tkemp counter AXI slave: char device for COUNTER/BASE/IRQ_STATUS/HEARTBEAT");</code></pre>
+<h3>Build and load</h3>
+<pre><code>bitbake tkemp-counter dt-overlay-mchp counter-overlay
+# module-only iteration on the board:
+scp .../tkemp-counter.ko root@&lt;board&gt;:/tmp/
+ssh root@&lt;board&gt; 'rmmod tkemp-counter 2&gt;/dev/null || true; insmod /tmp/tkemp-counter.ko'
 </code></pre>
-
-<h3>14.5 Build and verify</h3>
-<pre><code># build host
-bitbake tkemp-counter tkemp-counter-load    # build the module + the load unit
-bitbake mchp-base-image                     # bake both into the rootfs image
-
-# on the board, after boot
-lsmod | grep tkemp                          # tkemp_counter is loaded
-ls /sys/bus/platform/devices/ | grep counter            # 60020000.tkemp-counter
-readlink /sys/bus/platform/devices/60020000.tkemp-counter/driver
-#   -> ../../../../bus/platform/drivers/tkemp-counter   (it is BOUND now)
-cat /sys/bus/platform/devices/60020000.tkemp-counter/counter   # live value
-cat /dev/tkemp-counter                     # one value, then EOF (exit 0)</code></pre>
-<div class="fact"><b>Verified on the board (Dec 26, 2026):</b> the module loads, the device binds (the <code>driver</code> symlink is present, unlike the overlay-only state), <code>/dev/tkemp-counter</code> prints one value and exits 0, and the sysfs <code>counter</code> attribute tracks the 1 Hz hardware (830 &rarr; 832 over two seconds).</div>
-
-<h3>14.6 The fast iteration loop: hot-swap the module</h3>
-<p>Re-flashing the whole rootfs to test a driver change is slow. Build just the module, copy the <code>.ko</code> to the board, and swap it live:</p>
-<pre><code># build host
-bitbake tkemp-counter
-scp .../work/*/tkemp-counter/1.0/tkemp-counter.ko root@192.168.1.233:/tmp/
-
-# board — back up first, then swap
-cp /lib/modules/&lt;kernelver&gt;/updates/tkemp-counter.ko /tmp/tkemp-counter.ko.bak
-rmmod tkemp_counter
-cp /tmp/tkemp-counter.ko /lib/modules/&lt;kernelver&gt;/updates/tkemp-counter.ko
-modprobe tkemp-counter</code></pre>
-<p>Two caveats. This survives a <code>reboot</code> (it is written into the rootfs) but <b>not</b> a rootfs re-flash — re-run 14.4/14.5 to bake it in for good. And a green build is not proof the artifact is fresh: packaging <i>strips</i> the <code>.ko</code> (raw 12656 B &rarr; packaged 12120 B) and sstate can reuse an old rootfs, so verify the <i>content</i> (e.g. <code>strings</code> the built <code>.ko</code> for a symbol you just added), not its size or the build's exit code.</p>
-
-<h3>14.7 Introspect sysfs on the live board</h3>
-<p>The four-step method from <a href="ch07-linux-side.html#driver-sysfs">Ch 7</a>, as commands:</p>
-<pre><code>ls /sys/bus/platform/devices/ | grep -i counter         # 1. locate the device
-ls -l /sys/bus/platform/devices/60020000.tkemp-counter/  # 2. list with file types
-find /sys/bus/platform/devices/60020000.tkemp-counter/ -maxdepth 1 -type f  # 3. real attributes
-cat /sys/bus/platform/devices/60020000.tkemp-counter/counter   # 4. read it</code></pre>
-
-<div class="check"><b>Check:</b> after boot, <code>lsmod</code> lists <code>tkemp_counter</code>, the device directory has a <code>driver</code> symlink pointing at <code>tkemp-counter</code> (it is <b>bound</b>), and <code>cat .../counter</code> returns a number that increments about 1 Hz. <code>cat /dev/tkemp-counter</code> prints one value and exits 0 (the EOF fix).</div>
+<div class="check"><b>Check:</b> bitbake exits 0; the rebuilt <code>.ko</code> and <code>.dtbo</code> contain <code>tkemp,counter</code>, <code>interrupt-parent</code>, and <code>interrupts</code>. After flashing the IRQ bitstream and installing the overlay/module on the board, verify that the platform device appears, the driver binds, and <code>poll()</code> wakes on an increment. The board has not yet been flashed with this IRQ design.</div>
 
 <h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2>
 <p>This is the part that keeps the cookbook honest. Every row is a change made in this project or the obvious next one.</p>
@@ -1609,23 +1599,13 @@ cat /sys/bus/platform/devices/60020000.tkemp-counter/counter   # 4. read it</cod
 <tr><td>Change data width (32 ↔ 64)</td><td>RTL port widths; the interconnect <code>SLAVEn_DATA_WIDTH</code>; burst byte counts in tests</td><td>A width mismatch either fails to build or silently truncates.</td></tr>
 <tr><td>Stage 3: DIP-switch gating</td><td>Write FSM (<code>BRESP</code> path); add a status register bit; driver error handling; a new test</td><td>Hardware-enforced permission is the point; the driver must surface it (never assume <code>writel()</code> returns an errno).</td></tr>
 <tr><td>Change the build flow</td><td><code>scripts/build_fpga.sh</code>; the checks in step 6; the change log below</td><td>The script is the executable documentation of the flow.</td></tr>
-<tr><td>Change the initramfs <code>/init</code></td><td><code>bitbake tkemp-initramfs</code>, then Step 13.6 (copy <code>fitImage</code> to p1); the <code>file-checksums</code> line in the recipe makes the rebuild notice the edit</td><td>The initramfs travels inside the kernel in <code>fitImage</code> — nothing on p3 changes</td></tr>
-<tr><td>Rebuild the rootfs image</td><td>re-run Step 13.5 line 3 (<code>rootfs.ext4.sha256</code>)</td><td><code>rootfs.ext4</code> is a symlink, the new image is served automatically; the sidecar hash and the board's marker are what detect the change</td></tr>
-<tr><td>Change the driver source (<code>tkemp-counter.c</code>)</td><td>rebuild the module (<code>bitbake tkemp-counter</code>); if the <code>compatible</code> string changes, the overlay node and the <code>of_device_id</code> table must change together; a new ioctl needs a userspace caller</td><td>The match table and the device tree are two copies of the same string; the module and the image are two artifacts that can drift (Step 14.6)</td></tr>
 </table>
 
 <h2 id="changelog">Change log</h2>
 <table>
 <tr><th>Date</th><th>Commit</th><th>What changed in this chapter</th></tr>
 <tr><td>2026-12-13</td><td><code>ac33d0b</code></td><td>Chapter created. Counter RTL (burst-capable, SLVERR/READY fixes), component wrapper, import list, integration, address parameters, build/flash scripts, both testbenches, debug slave. Line numbers pinned to this commit.</td></tr>
-<tr><td>2026-12-19</td><td>—</td><td>Added <b>Step 9 — device tree overlay</b> after "Verify from Linux" (compile, the label hyphen trap, the warning wall, round-trip verification, configfs apply), referencing <a href="ch07-linux-side.html#compile-overlay">Ch 7</a> for the full recipe; renumbered the simulation and debug-slave steps to 10 and 11. Book-only change — the overlay <code>.dts</code> lives on the build machine, not in the pinned repo tree.</td></tr>
-<tr><td>2026-12-22</td><td>—</td><td>Added <b>Step 11 — Permanent integration: Yocto layer</b> (create layer, register layer, rebuild image). Also added teaching content to <a href="ch07-linux-side.html">Ch 7</a> explaining the Yocto workspace structure, <code>repo</code>, <code>bblayers.conf</code> generation, and the layer priority system. Fixed step ordering: environment setup must come before <code>bitbake-layers</code>. Fixed <code>LAYERSERIES_COMPAT</code> to use <code>scarthgap</code> (not <code>walnascar</code>).</td></tr>
-<tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 11</b>: the custom layer is its own git repository outside the vendor workspace (<code>~/fpga/src/meta-tkemp</code>), registered by absolute path with <code>bitbake-layers add-layer</code>. The overlay source has one home — <code>meta-tkemp/recipes-bsp/dt-overlay-mchp/files/counter_overlay.dts</code>. The <code>.bbappend</code> enables Microchip's <code>dt-overlay-mchp</code> recipe for <code>mpfs-disco-kit</code> (<code>COMPATIBLE_MACHINE</code>, <code>DT_MACHINE</code>, <code>DT_FILES_PATH</code>) and uses the standard <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> idiom (verified with <code>bitbake -e</code>). <b>Step 12</b> verifies the deployed <code>.dtbo</code> and records what remains untested (image inclusion, U-Boot load). Theory is in <a href="ch07-linux-side.html#fit-images">Ch 7</a>.</td></tr>
-<tr><td>2026-12-24</td><td>—</td><td>Rewrote <b>Step 12 — Apply the overlay at boot: rootfs + configfs + systemd</b>. Adds a <code>counter-overlay</code> recipe (installs <code>/boot/overlays/counter_overlay.dtbo</code> from the Step 11 deploy output + a <code>counter-overlay.service</code> unit via <code>inherit systemd</code>) and an <code>mchp-base-image.bbappend</code> adding it to <code>IMAGE_INSTALL</code>. Verified: rootfs contains the dtbo, the unit, and its enabled symlink. Note added: <code>IMAGE_INSTALL:remove = " dt-overlay-mchp"</code> in the Discovery Kit machine config beats <code>:append</code>. Ch 7 rewritten around the three routes (base DTB patch / U-Boot <code>fdt apply</code> / kernel configfs).</td></tr>
-<tr><td>2026-12-24</td><td>—</td><td><b>Step 7 audit:</b> re-verified every listing line against <code>scripts/flash_board.sh</code> on <code>counter-peripheral</code> (blob identical to the pinned <code>ac33d0b</code>) — code cells were already byte-accurate, but the note column for lines 10–16 was shifted one row down (each note described the line below it; line 16's note was empty). Realigned, and corrected the check box: the script exits 1 on any missing <code>PROGRAM PASSED</code>, so the old "failure even if the script exited 0" claim was wrong.</td></tr>
-<tr><td>2026-12-25</td><td>—</td><td>Added <b>Step 13 — In-place rootfs update: embedded initramfs + HTTP server</b>: the initramfs recipe + <code>/init</code> + kernel bbappend, build and artifact checks, the HTTP update server, writing <code>fitImage</code> to p1, post-boot checks, rollback. Also flipped <b>Step 12.4</b>'s box to verified (counter-overlay.service <code>active (exited)</code>, <code>tkemp-counter@60020000</code> in the live tree). Theory in <a href="ch07-linux-side.html#boot-chain">Ch 7, "The boot chain"</a>.</td></tr>
-<tr><td>2026-12-25</td><td>—</td><td>Step 12.2's <code>mchp-base-image.bbappend</code> listing brought up to date with the file on the build machine (the <code>EXTRA_USERS_PARAMS:remove</code> cancellation + its comment); Step 12.3's check gained the <code>etc/shadow</code> line. Theory (local.conf, <code>debug-tweaks</code>, the <code>passwd-expire</code> landmine) in <a href="ch07-linux-side.html#yocto-config">Ch 7, "Configuration: local.conf …"</a>.</td></tr>
-<tr><td>2026-12-26</td><td>—</td><td>Added <b>Step 14 — Write the driver: platform driver + char device + sysfs</b> (module recipe, driver source, boot-load unit, image inclusion, build/verify, the hot-swap iteration loop, sysfs introspection); maintenance map gained a driver row. Theory in <a href="ch07-linux-side.html#the-driver">Ch 7, "The platform driver"</a>.</td></tr>
+<tr><td>2026-12-27</td><td><code>fe9054e</code></td><td>Counter interrupt: IRQ_STATUS register at 0x08 (read-only, write-1-to-clear) and a level IRQ output wired COUNTER_AXI_SLAVE:IRQ → COUNTER_IRQ → MSS_INT_F2M[1] → PLIC 119. New section 1.8; register map, port list, write path and counter testbench updated; burst testbench adds Test 3b so a burst still crosses an unmapped hole. Line numbers re-pinned to this commit.</td></tr>
 </table>
 
 <div class="nav">

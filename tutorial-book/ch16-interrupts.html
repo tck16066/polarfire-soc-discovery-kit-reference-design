@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 16 — Interrupts: From Fabric Signal to Linux Driver — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+pre code{display:block;background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto;white-space:pre}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem}
+th,td{border:1px solid var(--border);padding:.4rem .6rem;text-align:left;vertical-align:top}
+th{background:var(--accent2)}
+td code{white-space:nowrap}
+.fact{background:var(--okbg);border:1px solid var(--ok);border-left:4px solid var(--ok);border-radius:8px;padding:.8rem 1rem;margin:1rem 0}
+.hyp{background:var(--warnbg);border:1px solid var(--warn);border-left:4px solid var(--warn);border-radius:8px;padding:.8rem 1rem;margin:1rem 0}
+.nav{display:flex;justify-content:space-between;margin:2rem 0;font-size:.9rem}
+.nav a{color:var(--accent);text-decoration:none}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px solid var(--border);padding-top:1rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 16 — Interrupts: From Fabric Signal to Linux Driver</h1>
+<p class="sub">How a peripheral in the fabric gets the CPU's attention without being asked, and how we wire the counter's interrupt all the way to a Linux <code>poll()</code>/<code>read()</code>. Every MSS interrupt fact traced to the PolarFire SoC MSS Technical Reference Manual; every design fact traced to a file.</p>
+
+<h2>Why you should care</h2>
+<p>The counter increments once a second. Right now the only way software can notice a new value is to <b>read the register</b> — and to know the value changed, software has to read it <i>repeatedly</i>, in a loop. That is <b>polling</b>: the CPU keeps asking "anything yet? anything yet?" even when nothing has happened. It burns cycles, and the answer is always at least one polling interval late.</p>
+<p>An <b>interrupt</b> inverts the relationship. Instead of the CPU pulling data on a schedule, the hardware <i>pushes</i> a signal the moment something happens: "a new count is ready, come read me." The CPU does whatever else it was doing until the signal arrives, then runs the small piece of code that handles it. In software terms, polling is a busy-wait loop; an interrupt is a callback the hardware fires.</p>
+<p>That is the whole goal of this chapter: let userspace <code>poll()</code>/<code>epoll</code> on the counter device and be woken exactly when there is a new value to <code>read()</code>, instead of hammering the register.</p>
+
+<h2>The interrupt path, end to end</h2>
+<p>An interrupt from our fabric counter travels a fixed route. Naming every actor keeps it from blurring into one mush:</p>
+<div class="diagram">COUNTER_AXI_SLAVE (fabric RTL)
+    |  asserts its irq output when the count changes
+    v
+one MSS_INT_F2M[n] line  (fabric &rarr; MSS interrupt input, hard silicon)
+    |
+    v
+PLIC (Platform-Level Interrupt Controller, hard silicon)
+    |  routes the global interrupt to one RISC-V hart
+    v
+RISC-V core takes the interrupt, jumps to the kernel's handler
+    |
+    v
+tkemp-counter driver's IRQ handler
+    |  wake_up_interruptible() on the device's wait queue
+    v
+userspace blocked in poll()/epoll() wakes up, calls read()
+    |
+    v
+driver's read() does readl() over AXI &rarr; returns the counter value</div>
+<p>Two different buses, two different jobs. The <b>AXI</b> path (<a href="ch04-fic0-topology.html">Ch 4</a>) carries register reads and writes — the CPU <i>pulling</i> the counter value. The <b>interrupt</b> path is a separate scalar signal — the hardware <i>pushing</i> the CPU's attention. They meet at the driver: the interrupt handler wakes the wait queue, and <code>read()</code> then pulls the value over AXI. <b>The interrupt never rides on AXI.</b> That single distinction is what makes the rest of this chapter make sense.</p>
+
+<h2>The MSS interrupt subsystem is hard silicon</h2>
+<p>The interrupt machinery lives in the <a href="glossary.html#mss">MSS</a> — the hard CPU block on the die, not in our fabric. Microchip calls the block that bridges fabric and processor interrupts the <b>H2F interrupt controller</b> (MSS TRM &sect;4.12.16). It is fixed hardware: it exists whether or not we design anything, exactly like the cores themselves (<a href="ch04-fic0-topology.html#hard-soc-vs-fabric">Ch 4</a>). Our job is only to connect our fabric logic to its inputs.</p>
+<p>The H2F controller exposes two directions, and the counts are fixed by the silicon — not configurable:</p>
+<table>
+<tr><th>Signal</th><th>Direction</th><th>Count</th><th>What it is for</th></tr>
+<tr><td><code>MSS_INT_F2M[63:0]</code></td><td><b>F</b>abric &rarr; <b>M</b>SS</td><td>64 lines</td><td>Fabric logic interrupting the CPU. <b>This is the one we use</b> — the counter is in the fabric and wants the CPU's attention.</td></tr>
+<tr><td><code>MSS_INT_M2F[15:0]</code></td><td><b>M</b>SS &rarr; <b>F</b>abric</td><td>16 lines</td><td>The MSS interrupting fabric logic (e.g. a timing event poking a fabric block). Not our concern here.</td></tr>
+</table>
+<div class="fact"><b>Level-sensitive, active-high, hold until serviced.</b> The MSS TRM is explicit: "The peripherals driving the H2F interrupt source inputs must ensure that their interrupts remain asserted until peripherals are serviced." So a fabric interrupt is a <i>level</i>, not a one-clock pulse. Drive the line high and <b>keep it high</b> until the driver has acknowledged it. This is why the clearing discussion at the end of the chapter matters — and why a single-cycle pulse is the wrong shape.</div>
+
+<h2>Three interrupt mechanisms — do not conflate them</h2>
+<p>"Interrupt" on this SoC means three different things. Mixing them up is the single easiest way to build a wrong mental model, so here they are side by side.</p>
+<table>
+<tr><th>Mechanism</th><th>What it handles</th><th>Who uses it</th></tr>
+<tr><td><b>PLIC</b> — Platform-Level Interrupt Controller</td><td><b>Global</b> interrupts from peripherals (169 peripheral sources + 16 CPU-core-complex sources; the device tree declares <code>riscv,ndev = &lt;186&gt;</code>). Routes each to a chosen hart, with priority and threshold.</td><td><b>Linux.</b> Every device-tree node uses <code>interrupt-parent = &lt;&amp;plic&gt;</code>. This is our path.</td></tr>
+<tr><td><b>CLINT</b> — Core-Local Interrupt Controller</td><td>Only <b>software</b> and <b>timer</b> interrupts (the RISC-V local interrupts). Not a general peripheral input.</td><td>The kernel's scheduler/timer. <b>You cannot hang the counter on the CLINT</b> — it has no peripheral slot.</td></tr>
+<tr><td><b>Direct / local hart interrupts</b></td><td>Up to 48 peripheral lines wired <i>straight</i> to one hart's local interrupt input, bypassing the PLIC. Lower latency, but hard-wired to one core.</td><td>Bare-metal / low-latency firmware. <b>Not what a Linux driver uses</b> (see below).</td></tr>
+</table>
+<p>Why does a Linux driver use the PLIC and not the faster direct/local path? Two reasons, both structural:</p>
+<ol>
+<li><b>No kernel support.</b> Linux's RISC-V interrupt model receives device interrupts through the PLIC. There is no device-tree binding or driver API that says "deliver this device's interrupt to hart X's local line Y." A driver calling <code>platform_get_irq()</code> expects a PLIC (or APLIC) source, not a bare local line.</li>
+<li><b>It pins the interrupt to one core.</b> Direct routing hard-wires the interrupt to a specific hart. The PLIC lets the kernel route or migrate it to any online hart. Pin it to one core and CPU hotplug or suspend can silently break the interrupt.</li>
+</ol>
+<div class="fact"><b>Practical upshot:</b> for a character device like our counter, the PLIC is the only correct path. The direct/local mechanism is real hardware, but it is the wrong tool for a driver that userspace polls.</div>
+
+<h2>Reading the routing table (MSS TRM Table 6-1)</h2>
+<p>The MSS TRM's "Routing of Interrupts to Processor Cores" table is where the fabric interrupt lines get their numbers — and it is easy to misread, because it shows <b>two independent paths side by side</b> without saying so plainly. For each source it lists:</p>
+<ul>
+<li><code>Global_int</code> — the source's number in the MSS's internal global-interrupt space.</li>
+<li><code>IRQ</code> — the same source's number as seen by the <b>PLIC</b>. Across the table, <code>IRQ = Global_int + 13</code>.</li>
+<li><code>Hart0</code>&hellip;<code>Hart4</code> — which hart the source can be wired to as a <b>direct/local</b> interrupt, and at which local interrupt ID.</li>
+<li><code>U54-Mask</code> — whether the U54 direct/local path is masked by default.</li>
+</ul>
+<div class="fact"><b>The key that unlocks the table:</b> the <code>Global_int</code>/<code>IRQ</code> columns describe the <b>PLIC path</b>. The <code>Hart0</code>&ndash;<code>Hart4</code> columns describe the <b>separate direct/local path</b>. They are not the same routing. A line can have a PLIC number <i>and</i> a direct/local hart assignment at once; the Hart columns do <b>not</b> say "this PLIC interrupt only goes to that hart." PLIC targeting is configured separately, per hart, through the PLIC's own enable registers.</div>
+<p>For the fabric's F2M lines specifically, the PLIC numbering is a simple formula, confirmed by three device-tree examples already in this book (DMA on F2M[2] &rarr; <code>interrupts = &lt;120&gt;</code>, I2C on F2M[4] &rarr; <code>&lt;122&gt;</code>, core UART on F2M[11] &rarr; <code>&lt;129&gt;</code>, all in <a href="kernel-dts/arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi"><code>mpfs-disco-kit-fabric.dtsi</code></a>):</p>
+<div class="fact"><b>PLIC IRQ = 118 + F2M line number.</b> F2M[0] &rarr; 118, F2M[1] &rarr; 119, F2M[2] &rarr; 120, and so on. The upper half continues: F2M[32] &rarr; 150.</div>
+
+<h2>The upper/lower split — and the E51 trap</h2>
+<p>The 64 F2M lines are described in the routing table as two halves, and the halves behave <b>differently on the direct/local path</b>. This is the part that decides which line we pick.</p>
+<table>
+<tr><th>Fabric half</th><th>PLIC range</th><th>Direct/local path</th><th>Default state</th></tr>
+<tr><td><code>fabric_f2h[31:0]</code> (lower 32)</td><td>118&ndash;149</td><td>To <b>Hart1&ndash;Hart4</b> (the four U54 cores that run Linux), local IDs [47:16]</td><td><b>Masked</b> — the U54 local path is off until software sets <code>FAB_INTEN_U54_n</code>.</td></tr>
+<tr><td><code>fabric_f2h[63:32]</code> (upper 32)</td><td>150&ndash;181</td><td>To <b>Hart0</b> (the E51 monitor core), local IDs [47:16]</td><td><b>Enabled by default</b> — the MSS TRM states the E51's local interrupts for this half are enabled out of reset.</td></tr>
+</table>
+<p>Recall the core roles (<a href="ch04-fic0-topology.html">Ch 4</a>): Hart0 is the <b>E51</b>, which runs the monitor/firmware; Hart1&ndash;Hart4 are the <b>U54</b> cores that run Linux. Now the trap:</p>
+<div class="fact"><b>The E51 trap.</b> If you assert a line in the <b>upper half</b> (<code>fabric_f2h[63:32]</code>), its direct/local path to the E51 is <i>enabled by default</i>. So that interrupt can reach the E51's local interrupt input even before Linux or any driver is involved. For an interrupt that is meant to be handled by a <b>Linux driver</b>, that is unwanted cross-talk into the monitor core.</div>
+<div class="hyp"><b>Caution (not fully verified):</b> what the E51 firmware actually <i>does</i> with an unexpected local interrupt was not tested — it might ignore it, log it, or misbehave. We did not want to find out on a working board, so the design decision below simply avoids the upper half. The safe rule: <b>a Linux-driven fabric interrupt belongs in the lower half.</b></div>
+
+<h2>Picking the counter's line</h2>
+<p>Two constraints, applied in order:</p>
+<ol>
+<li><b>It must be free.</b> In this design most F2M lines are already taken. The driven lines (confirmed against the built netlist) are <code>0, 2, 3, 4, 6&ndash;15, 59&ndash;63</code> — GPIO, the DMA, a dangling top-level input, I2C, the DIP switches, a switch, the UART, and the IHC mailbox. Everything else is tied to GND, i.e. unused: <code>[1]</code>, <code>[5]</code>, and <code>[16]&ndash;[58]</code>.</li>
+<li><b>It must be in the lower half</b> (to avoid the E51 trap). Intersecting the free lines with the lower half <code>[0]&ndash;[31]</code> leaves <code>[1]</code>, <code>[5]</code>, and <code>[16]&ndash;[31]</code>.</li>
+</ol>
+<div class="fact"><b>Decision: the counter uses F2M[1] &rarr; PLIC IRQ 119.</b> It is in the lower half (no E51 local path), it is free (GND-tied in <code>MPFS_DISCOVERY_KIT.tcl</code>, and absent from the built netlist's driven set), and 118 + 1 = 119. Line 55 — considered earlier — was rejected because it sits in the upper half and would trip the E51 trap.</div>
+<p>Whether a specific GND-tied line is <i>truly</i> free is a design fact, not a TRM fact — the authoritative check is the built netlist plus the GND tie-offs in <code>MPFS_DISCOVERY_KIT.tcl</code>, and (once the design is regenerated) Libero's <b>Export Interrupt Map Report</b>, which prints each fabric interrupt's PLIC number for the actual build.</p>
+
+<h2>Wiring it through SmartDesign (the plumbing path)</h2>
+<p>The interrupt is a scalar wire, so it does not travel over the AXI bus and needs no AXI channel. It is exposed as a port and connected hop by hop, following the <b>DMA controller's existing path</b> as the template (<a href="ch04-fic0-topology.html">Ch 4</a> already shows the DMA's route). Three files, three hops:</p>
+<table>
+<tr><th>Hop</th><th>File</th><th>What happens</th><th>DMA template</th></tr>
+<tr><td>1</td><td><code>script_support/components/COUNTER_AXI_SLAVE.tcl</code></td><td>The component exposes the counter's <code>irq</code> output as a port, so SmartDesign can see it. (Today the component exposes only the <code>AXI4SLAVE</code> interface — the interrupt is a <i>second, separate</i> port.)</td><td>The DMA component exposes its <code>INTERRUPT</code> signal alongside its AXI interface.</td></tr>
+<tr><td>2</td><td><code>script_support/components/FIC_0_PERIPHERALS.tcl</code></td><td>Create a scalar output port (e.g. <code>COUNTER_IRQ</code>) on the FIC0 subsystem and connect the counter instance's <code>irq</code> to it.</td><td><code>sd_create_pin_slices DMA_CONTROLLER:INTERRUPT [0:0]</code> then <code>DMA_CONTROLLER:INTERRUPT[0:0] &rarr; DMA_CONTROLLER_IRQ</code>.</td></tr>
+<tr><td>3</td><td><code>script_support/components/MPFS_DISCOVERY_KIT.tcl</code></td><td>Connect the subsystem's scalar port to the chosen F2M line: <code>FIC_0_PERIPHERALS_0:COUNTER_IRQ &rarr; MSS_WRAPPER_0:MSS_INT_F2M[1:1]</code>. The existing GND tie on bit 1 is removed so the counter can drive it.</td><td><code>FIC_0_PERIPHERALS_0:DMA_CONTROLLER_IRQ &rarr; MSS_WRAPPER_0:MSS_INT_F2M[2:2]</code> (line 259).</td></tr>
+</table>
+<div class="fact"><b>AXI stays as-is.</b> The counter's register path (<code>FIC0_INITIATOR:AXI4mslave2 &harr; COUNTER_AXI_SLAVE:AXI4SLAVE</code>) is untouched. The interrupt is added <i>alongside</i> it, not through it. Confusing the two — expecting the interrupt to appear on the AXI bus — is the most common wrong model.</div>
+
+<h2>The software side</h2>
+<p>Once the hardware path exists, the software side is three small pieces, each owned by a layer this book already covers.</p>
+<h3>Device tree</h3>
+<p>The counter node gains an interrupt parent and number — the PLIC IRQ we computed. This is the same shape as the DMA node already in <a href="ch07-linux-side.html">Ch 7</a>:</p>
+<pre><code>tkemp-counter@60020000 {
+    compatible = "tkemp,counter";
+    reg = &lt;0x0 0x60020000 0x0 0x470&gt;;
+    interrupt-parent = &lt;&amp;plic&gt;;
+    interrupts = &lt;119&gt;;      /* F2M[1] -&gt; PLIC 118 + 1 */
+    status = "okay";
+};</code></pre>
+<p><code>#interrupt-cells</code> for the PLIC is 1, so <code>interrupts</code> is a single integer. The <code>reg</code> stays 4 cells because <code>fabric-bus</code> uses <code>#address-cells = 2</code> and <code>#size-cells = 2</code> — the interrupt and the address are unrelated cell counts.</p>
+<h3>Driver</h3>
+<p>The platform driver (<a href="ch07-linux-side.html#the-driver">Ch 7</a>) wires this up as follows: <code>platform_get_irq()</code> in probe fetches IRQ 119 from the device tree, <code>request_irq()</code> registers a handler, and the handler clears the peripheral's pending bit with a write-1-to-clear write to <code>0x08</code> before calling <code>wake_up_interruptible()</code> on the device's wait queue. The driver's <code>.poll</code> method uses <code>poll_wait()</code> so a blocked <code>poll()</code>/<code>epoll</code> sleeps on that queue and returns readable while the pending bit is set.</p>
+<h3>Userspace</h3>
+<p>Nothing new: <code>poll()</code>/<code>epoll</code> blocks until the handler wakes it, then <code>read()</code> pulls the counter over AXI. The interrupt is what turns "read in a loop" into "sleep until signaled."</p>
+
+<h2>Clearing the interrupt — or the storm</h2>
+<p>Because F2M interrupts are <b>level-sensitive</b> (they must be held asserted until serviced), there is a failure mode if the line is never taken back down:</p>
+<div class="fact"><b>The interrupt storm.</b> If the level stays asserted and the interrupt is <i>enabled</i>, the PLIC re-delivers it immediately after the handler completes — because from the PLIC's point of view the source is still active. The handler runs, returns, and is instantly re-entered, forever. The core spins in the handler and nothing else runs. The fix is for the peripheral to <b>clear</b> the pending interrupt so the level drops.</div>
+<p>When does clearing actually matter? Only once the interrupt is <b>enabled</b> — which happens when a driver calls <code>request_irq()</code> and the device tree declares the interrupt. Asserting the line by itself enables nothing:</p>
+<ul>
+<li><b>Asserted but not enabled</b> (no driver, no device-tree <code>interrupts</code>): harmless. The line sits high; the PLIC never routes it; no storm. This is why it is safe to build and flash the hardware path before wiring the driver.</li>
+<li><b>Enabled and never cleared:</b> storm. Clearing becomes mandatory the moment the driver + device tree go in.</li>
+</ul>
+<p>For the counter, the implemented design is a <b>pending</b> bit in <code>IRQ_STATUS</code> at offset <code>0x08</code>: set when the 1 Hz count updates, cleared by a write-1-to-clear write to that register. If a clear coincides with a new increment, the increment wins, so an event is not silently dropped. The exact RTL and testbench are in the <a href="ch15-cookbook.html">cookbook</a>.</p>
+
+<h2>Where we are &rarr; what to learn next</h2>
+<p>This chapter owns the <i>concept</i>: what an interrupt is, the three mechanisms, the routing table, the line choice, and the plumbing path. The executable recipe — the exact RTL, the exact Tcl edits, and the build/verify steps — lives in the <a href="ch15-cookbook.html">cookbook</a>. To go deeper on any piece:</p>
+<ul>
+<li><b>How the DMA's interrupt is wired today</b> (the template we copied): <a href="ch04-fic0-topology.html">Ch 4 — The FIC0 Topology</a>.</li>
+<li><b>The device tree and the platform driver</b> the interrupt plugs into: <a href="ch07-linux-side.html">Ch 7 — The Linux Side</a>.</li>
+<li><b>The AXI register side</b> that <code>read()</code> ultimately uses: <a href="ch09-axi-slave-protocol.html">Ch 9 — The AXI Slave Protocol</a>.</li>
+<li><b>The step-by-step wiring procedure</b>: <a href="ch15-cookbook.html">Ch 15 — The Cookbook</a>.</li>
+</ul>
+
+<div class="nav">
+<a href="ch15-cookbook.html">&larr; Chapter 15</a>
+<a class="home" href="index.html">&#8962; Home</a>
+<a href="lessons.html">Field Notes &rarr;</a>
+</div>
+<footer><a class="top" href="index.html">&uarr; Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

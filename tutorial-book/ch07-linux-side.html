@@ -465,19 +465,19 @@ Relying on default #size-cells value</code></pre>
 <li><b>UIO</b> (userspace I/O) maps the registers into a userspace process and hands it interrupts through a file descriptor. It is the right tool when the processing logic belongs in userspace &mdash; complex protocols, frequent iteration, no kernel rebuild per change. The kernel side stays a few dozen lines of boilerplate.</li>
 <li>A <b>platform driver</b> (<a href="glossary.html#platform-driver">glossary</a>) lives in the kernel. The driver core matches it to the device by the device-tree <code>compatible</code> string, calls its probe function once, and the driver maps the registers with <code>ioremap()</code> and exposes them through a standard interface.</li>
 </ul>
-<p>This counter is a small register block — COUNTER and HEARTBEAT are read-only, BASE is read/write. There is no protocol to iterate on and no interrupt yet, so the kernel side is smaller than the UIO plumbing it would replace, and it gets a standard device node and sysfs file for free. <b>Decision: a platform driver.</b> (The board's kernel command line still carries <code>uio_pdrv_genirq.of_id=generic-uio</code> from the stock image &mdash; that binds nothing here, because no device declares <code>generic-uio</code> as its compatible.)</p>
+<p>This counter is a small register block — COUNTER and HEARTBEAT are read-only, BASE is read/write. Its level-held interrupt on PLIC 119 lets the driver sleep poll() waiters until an increment; it gets a standard device node and sysfs file for free. <b>Decision: a platform driver.</b> (The board's kernel command line still carries <code>uio_pdrv_genirq.of_id=generic-uio</code> from the stock image &mdash; that binds nothing here, because no device declares <code>generic-uio</code> as its compatible.)</p>
 
 <h3 id="driver-anatomy">Anatomy: match table, probe, and the char device</h3>
 <p>Three pieces, in the order the kernel runs them:</p>
 <ol>
 <li><b>The match table.</b> An <code>of_device_id</code> array listing <code>.compatible = "tkemp,counter"</code> &mdash; the same string the overlay's node carries. This is the only link between the hardware description and the driver; change one and you must change the other (the maintenance map in Ch 15 tracks it).</li>
-<li><b>Probe.</b> When the driver core matches, it calls probe once. Probe maps the register block (<code>ioremap</code> on the <code>reg</code> address from the device tree), saves its own state with <code>platform_set_drvdata()</code>, and registers the userspace interface. If any step fails, probe returns an error and the device stays unbound &mdash; the same "unbound" state the overlay alone leaves it in.</li>
+<li><b>Probe.</b> When the driver core matches, it calls probe once. Probe maps the register block (<code>ioremap</code> on the <code>reg</code> address from the device tree), saves its own state with <code>platform_set_drvdata()</code>, and registers the userspace interface, requests IRQ 119, and installs the W1C handler. If any step fails, probe returns an error and the device stays unbound &mdash; the same "unbound" state the overlay alone leaves it in.</li>
 <li><b>The userspace interface: a misc char device.</b> A <b>miscdevice</b> (<a href="glossary.html#miscdevice">glossary</a>) is the kernel's "I just need a /dev node" mechanism: register it and Linux creates <code>/dev/tkemp-counter</code> on the fixed misc major (10) with a dynamically assigned minor number. The driver supplies four file operations:
 <ul>
 <li><code>read()</code> &mdash; one decimal ASCII value (the counter); see the bug below;</li>
 <li><code>write()</code> &mdash; parse a decimal number into the BASE register;</li>
 <li><code>ioctl()</code> &mdash; binary u32 access (read counter/base/heartbeat, set base) for programs that want exact values;</li>
-<li><code>poll()</code> &mdash; a stub for now; it becomes real when the peripheral gains an interrupt.</li>
+<li><code>poll()</code> — sleeps on the driver's wait queue and returns readable while the IRQ pending bit is set.</li>
 </ul></li>
 </ol>
 

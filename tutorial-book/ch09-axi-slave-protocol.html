@@ -141,16 +141,16 @@ Only a power cycle recovers it.</div>
 <div class="hyp"><b>Why "never answer" is worse than "answer with an error":</b> AXI is a request/response bus with no negative acknowledgement and no timeout. If nobody answers, the master's load/store never retires. On this SoC there is also no SMMU/IOMMU in the device tree to intercept a bad fabric access — the MMU maps <code>0x60020000</code> as an ordinary valid page, so nothing faults; the core just waits. An answered error, by contrast, comes back as an AXI response, which the CPU turns into a <b>synchronous external abort</b> — visible (SIGBUS / kernel Oops) and recoverable. A well-built debug slave (Ch&nbsp;14) also protects you: put a signature register on a new slave port <i>before</i> you put a complicated peripheral there.</div>
 
 <h2>What our Verilog actually does</h2>
-<p>The real file is <code>script_support/hdl/counter_axi_slave.v</code> (~235 lines). Its shape:</p>
+<p>The real file is <code>script_support/hdl/counter_axi_slave.v</code> (~261 lines). Its shape:</p>
 <ul>
-<li><b>Read side:</b> <code>ARREADY</code> is tied high, so the address is accepted immediately. A small FSM captures <code>ARLEN</code>, <code>ARADDR</code> and <code>ARID</code>, then emits beats: one <code>RVALID</code> per <code>RREADY</code>, incrementing the beat counter and the byte address, <code>RLAST</code> on the final beat. Unmapped offsets answer <code>SLVERR</code> instead of silence.</li>
-<li><b>Write side:</b> <code>AWREADY</code> and <code>WREADY</code> are tied high. The AW handshake latches the address; the W handshake applies the value to the register selected by the latched address — honouring <code>WSTRB</code> byte lanes — and, on <code>WLAST</code>, raises <code>BVALID</code> once.</li>
-<li><b>Registers:</b> <code>0x00</code> COUNTER (read-only, +1 per second from a 1&nbsp;Hz divider of the 125&nbsp;MHz bus clock), <code>0x04</code> BASE (read/write, a write <i>adds</i> to it), <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock).</li>
+<li><b>Read side:</b> <code>ARREADY</code> is deasserted while a read is busy. The FSM captures <code>ARLEN</code>, <code>ARADDR</code> and <code>ARID</code> on acceptance, then emits <code>ARLEN+1</code> beats, one <code>RVALID</code> per <code>RREADY</code>, incrementing the beat counter and byte address, with <code>RLAST</code> on the final beat. An unmapped single-beat read answers <code>SLVERR</code>; an unmapped burst filler beat answers <code>OKAY</code> with zero data.</li>
+<li><b>Write side:</b> <code>AWREADY</code> and <code>WREADY</code> are busy-gated. The AW handshake latches the starting address; each accepted W beat applies the value to the selected register, honouring <code>WSTRB</code> byte lanes, and <code>BVALID</code> is raised after the final beat.</li>
+<li><b>Registers:</b> <code>0x00</code> COUNTER (read-only; reads <code>BASE + counter</code>, with the counter incrementing at 1&nbsp;Hz), <code>0x04</code> BASE (read/write; byte-strobed replacement), <code>0x08</code> IRQ_STATUS (read-only pending bit, write-1-to-clear), <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock).</li>
 <li><b>IDs:</b> <code>ARID</code>/<code>AWID</code> are echoed into <code>RID</code>/<code>BID</code> so the interconnect can route responses.</li>
 <li><b>Ignorable signals</b> (<code>RUSER</code>, <code>BUSER</code>, <code>WUSER</code>, <code>AxCACHE</code>, <code>AxPROT</code>, <code>AxQOS</code>) are accepted on the inputs and tied to zero on outputs. AXI gives you permission to ignore them; nothing else.</li>
 </ul>
 
-<p>The idea for Stage 3 (DIP-switch-gated writes) — the only change is what <code>BRESP</code> says:</p>
+<p>The following is an unimplemented historical Stage 3 idea, not current RTL behavior:</p>
 <pre><code>// in the write-data handler, Base register:
 if (dip_switch_write_enable)
     base &lt;= base + wdata;   // "a write adds"

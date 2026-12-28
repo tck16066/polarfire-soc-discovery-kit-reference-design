@@ -192,7 +192,7 @@ tr.free td{background:#f0f7ff!important}
 <div class="fact"><b>The critical link:</b> the hardware map (FIC0 address ranges) and the software map (device tree <code>reg</code> properties) <b>must agree</b>. If the hardware assigns <code>0x60021000</code> but the device tree says <code>0x60022000</code>, your driver's <code>ioremap()</code> will map the wrong physical address and you'll read garbage or fault.</div>
 
 <h2>Why the window is 0x470, not the register count</h2>
-<p>The counter implements a handful of registers &mdash; counter, heartbeat, status &mdash; spanning roughly <code>0x00</code> to <code>0x0C</code>, about <code>0x10</code> bytes. So why is the device's address window <code>0x470</code> bytes wide?</p>
+<p>The counter implements a handful of registers &mdash; counter, base, IRQ status, heartbeat &mdash; spanning roughly <code>0x00</code> to <code>0x0C</code>, about <code>0x10</code> bytes. So why is the device's address window <code>0x470</code> bytes wide?</p>
 <p>Because the window is not the registers. It is the <a href="glossary.html#aperture"><b>aperture</b></a>: the span of addresses the crossbar routes to that slave port. The crossbar decodes <code>0x60020000&ndash;0x60020470</code> onto slave2, so that entire window is the device's address footprint from the bus's point of view &mdash; even though the registers inside occupy only the first ~16 bytes.</p>
 <table>
 <tr><th></th><th>What it is</th><th>Counter's value</th></tr>

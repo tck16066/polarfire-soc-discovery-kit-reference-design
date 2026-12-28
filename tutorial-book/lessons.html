@@ -26,7 +26,7 @@
 
 <p><b>6. Suspect the test before the design — then verify which is right.</b> A failing assertion means "expectation and DUT disagree," not "DUT is wrong." One of our two caught bugs was a wrong expected value (byte order), not RTL. → <a href="ch14-testing.html">Ch 14</a></p>
 
-<p><b>7. A testbench can share the design's blind spot.</b> All seven tests passed while the hardware hung, because the test drove the same single-beat shape the RTL assumed. Ask: what transaction shape has this suite never sent? → <a href="ch14-testing.html#blind-spot">Ch 14, the missing test</a></p>
+<p><b>7. A testbench can share the design's blind spot.</b> The original single-beat suite passed while the hardware hung, because every test drove the same transaction shape the RTL assumed. Ask: what transaction shape has this suite never sent? → <a href="ch14-testing.html#blind-spot">Ch 14, the missing test</a></p>
 
 <p><b>8. Before declaring a hang, check the process tree.</b> A "stalled" build was <code>tao_bin</code> doing timing analysis at 99.6% CPU. Log staleness is not evidence of death.</p>
 

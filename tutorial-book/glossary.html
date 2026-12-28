@@ -394,7 +394,7 @@ dl{margin:0}
 <dt>What it is</dt>
 <dd>A Verilog module that instantiates the design under test (DUT), drives its inputs, and checks its outputs. Unlike real hardware, there is no physical bus master — the testbench plays that role.</dd>
 <dt>What it does in our design</dt>
-<dd><code>counter_axi_slave_tb.v</code> acts as the AXI master: it drives read/write transactions (via the <code>axi_read</code>/<code>axi_write</code> tasks), waits for handshakes, and asserts the captured <code>RDATA</code>/<code>RRESP</code>/<code>RID</code>/<code>BRESP</code>/<code>BID</code> against expected values. Eight tests cover reset, register behavior, error responses, ID echo, byte strobes, counter stability, and a <b>burst read</b> (<code>LEN=1</code> → two beats). The burst test exists because the first seven all passed while the hardware hung: they only drove single-beat transactions.</dd>
+<dd><code>counter_axi_slave_tb.v</code> acts as the AXI master: it drives read/write transactions (via the <code>axi_read</code>/<code>axi_write</code> tasks), waits for handshakes, and asserts the captured <code>RDATA</code>/<code>RRESP</code>/<code>RID</code>/<code>BRESP</code>/<code>BID</code> against expected values. Eight single-beat tests cover reset, register behavior including IRQ_STATUS W1C, error responses, ID echo, byte strobes, and counter stability. A separate <code>counter_axi_slave_burst_tb.v</code> provides four burst tests; that suite exists because the original single-beat tests all passed while the hardware hung.</dd>
 <dt>How to run it</dt>
 <dd><code>iverilog -o sim counter_axi_slave.v counter_axi_slave_tb.v &amp;&amp; vvp sim</code>. Exit 0 with "ALL TESTS PASSED" on stdout.</dd>
 </dl>
@@ -719,6 +719,86 @@ dl{margin:0}
 <dt>Where it appears</dt><dd><code>meta-tkemp/recipes-*</code>: <code>dt-overlay-mchp_git.bbappend</code>, <code>mchp-base-image.bbappend</code>, <code>linux-mchp_%.bbappend</code>.</dd>
 </dl>
 <div class="see-also">See also: <a href="#recipe">recipe</a>, <a href="#layer">layer</a>, <a href="ch15-cookbook.html#yocto-layer">Chapter 15, Step 11</a></div>
+</div>
+
+<div class="term" id="interrupt">
+<h3>Interrupt — hardware signal that wakes the CPU</h3>
+<dl>
+<dt>What it is</dt><dd>A level-sensitive, active-high signal from a peripheral to the processor. Instead of the CPU polling a register in a loop ("anything yet?"), the hardware asserts the line when something happens, and the CPU handles it when it can.</dd>
+<dt>What it does</dt><dd>Inverts the polling relationship: the hardware <i>pushes</i> attention instead of the CPU <i>pulling</i> data. The driver's IRQ handler wakes a wait queue; userspace blocked in <code>poll()</code>/<code>epoll</code> wakes and calls <code>read()</code>.</dd>
+<dt>Where it appears</dt><dd>The counter's interrupt path: <code>COUNTER_AXI_SLAVE.irq</code> &rarr; <code>MSS_INT_F2M[1]</code> &rarr; PLIC IRQ 119 &rarr; driver handler &rarr; userspace <code>poll()</code>/<code>read()</code>. Full teaching: <a href="ch16-interrupts.html">Chapter 16</a>.</dd>
+</dl>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="f2m">
+<h3>F2M / MSS_INT_F2M — fabric-to-MSS interrupt lines</h3>
+<dl>
+<dt>What it is</dt><dd>64 individually configurable interrupt inputs from the FPGA fabric into the MSS, named <code>MSS_INT_F2M[63:0]</code>. "F2M" = <b>F</b>abric <b>to</b> <b>M</b>SS.</dd>
+<dt>What it does</dt><dd>Carries interrupt requests from fabric logic (like our counter) into the MSS, where the PLIC routes them to a RISC-V hart. Level-sensitive, active-high: the source must hold the line asserted until serviced.</dd>
+<dt>Where it appears</dt><dd><code>MPFS_DISCOVERY_KIT.tcl</code> connects fabric interrupt outputs to <code>MSS_WRAPPER_0:MSS_INT_F2M[n]</code>. The counter uses <code>MSS_INT_F2M[1]</code> &rarr; PLIC IRQ 119. The DMA uses <code>MSS_INT_F2M[2]</code> &rarr; PLIC 120.</dd>
+</dl>
+<div class="see-also">See also: <a href="#m2f">M2F</a>, <a href="#plic">PLIC</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="m2f">
+<h3>M2F / MSS_INT_M2F — MSS-to-fabric interrupt lines</h3>
+<dl>
+<dt>What it is</dt><dd>16 individually configurable interrupt outputs from the MSS into the FPGA fabric, named <code>MSS_INT_M2F[15:0]</code>. "M2F" = <b>M</b>SS <b>to</b> <b>F</b>abric.</dd>
+<dt>What it does</dt><dd>Allows the MSS (CPU side) to interrupt fabric logic — e.g., a timing event poking a fabric block. Not used by the counter (the counter is fabric logic interrupting the MSS, which is F2M).</dd>
+<dt>Where it appears</dt><dd>The H2F interrupt controller (MSS TRM &sect;4.12.16) manages both directions. The counter does not use M2F.</dd>
+</dl>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="plic">
+<h3>PLIC — Platform-Level Interrupt Controller</h3>
+<dl>
+<dt>What it is</dt><dd>The hard-silicon interrupt controller inside the MSS that manages <b>global</b> interrupts from peripherals and CPU-core-complex blocks (169 peripheral + 16 core-complex sources; device tree declares <code>riscv,ndev = &lt;186&gt;</code>).</dd>
+<dt>What it does</dt><dd>Routes each global interrupt to a chosen RISC-V hart, with priority and threshold configuration. The hart claims the interrupt via the PLIC's claim/complete register. <b>This is what Linux uses</b> — every device-tree node declares <code>interrupt-parent = &lt;&amp;plic&gt;</code>.</dd>
+<dt>Where it appears</dt><dd>Device tree: <code>interrupt-parent = &lt;&amp;plic&gt;; interrupts = &lt;119&gt;;</code> for the counter. The counter's F2M[1] line maps to PLIC IRQ 119 (formula: PLIC IRQ = 118 + F2M line number).</dd>
+</dl>
+<div class="see-also">See also: <a href="#clint">CLINT</a>, <a href="#f2m">F2M</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="clint">
+<h3>CLINT — Core-Local Interrupt Controller</h3>
+<dl>
+<dt>What it is</dt><dd>The hard-silicon block inside the MSS that generates <b>software</b> and <b>timer</b> interrupts (the RISC-V local interrupts). Not a general peripheral input.</dd>
+<dt>What it does</dt><dd>Handles the kernel's scheduler timer and inter-processor interrupts. <b>You cannot hang a peripheral on the CLINT</b> — it has no slot for fabric interrupts. Peripheral interrupts go through the PLIC (global) or direct/local hart lines (bare-metal only).</dd>
+<dt>Where it appears</dt><dd>Concept only for this project (the counter uses the PLIC, not the CLINT). The CLINT is part of the MSS hard silicon; Linux's scheduler/timer code uses it.</dd>
+</dl>
+<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="h2f">
+<h3>H2F Interrupt Controller — the MSS fabric interrupt bridge</h3>
+<dl>
+<dt>What it is</dt><dd>The hard-silicon block inside the MSS that bridges fabric and processor interrupts (MSS TRM &sect;4.12.16). Manages both directions: <a href="#f2m">F2M</a> (fabric &rarr; MSS, 64 lines) and <a href="#m2f">M2F</a> (MSS &rarr; fabric, 16 lines).</dd>
+<dt>What it does</dt><dd>Exposes the F2M and M2F lines as fixed-count, individually configurable interrupt ports. Level-sensitive, active-high. The source must hold the interrupt asserted until serviced. The H2F controller is hard silicon — it exists whether or not we design anything; our job is only to connect fabric logic to its inputs.</dd>
+<dt>Where it appears</dt><dd>MSS TRM &sect;4.12.16. The counter's interrupt path goes through the H2F controller's F2M[1] input.</dd>
+</dl>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#m2f">M2F</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="local-interrupt">
+<h3>Local / direct interrupt — wired straight to one hart</h3>
+<dl>
+<dt>What it is</dt><dd>Up to 48 peripheral interrupt lines that can be wired <i>directly</i> to one RISC-V hart's local interrupt input, bypassing the PLIC. Lower latency, but hard-wired to one core.</dd>
+<dt>What it does</dt><dd>A bare-metal / low-latency feature. <b>Not what a Linux driver uses</b>: Linux's RISC-V interrupt model receives device interrupts through the PLIC, and there is no device-tree binding or driver API for direct local lines. Direct routing also pins the interrupt to one core, breaking CPU hotplug or suspend.</dd>
+<dt>Where it appears</dt><dd>The MSS TRM's routing table (Table 6-1) shows which hart each fabric interrupt can be wired to locally. The counter does <b>not</b> use direct/local routing — it uses the PLIC path (<code>interrupt-parent = &lt;&amp;plic&gt;</code>).</dd>
+</dl>
+<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
+</div>
+
+<div class="term" id="interrupt-storm">
+<h3>Interrupt storm — level never cleared, handler spins forever</h3>
+<dl>
+<dt>What it is</dt><dd>The failure mode where a level-sensitive interrupt is asserted but never cleared, and the interrupt is enabled. The PLIC re-delivers the interrupt immediately after the handler completes (because the source is still active), so the handler runs, returns, and is instantly re-entered, forever.</dd>
+<dt>What it does</dt><dd>The core spins in the handler and nothing else runs. The fix is for the peripheral to <b>clear</b> the pending interrupt so the level drops.</dd>
+<dt>Where it appears</dt><dd>The counter's interrupt must be cleared (e.g., a register write or read-to-clear) once the driver enables it. Asserting the line without enabling it is harmless (the line just sits high); the storm only happens once the driver + device tree go in.</dd>
+</dl>
+<div class="see-also">See also: <a href="#interrupt">interrupt</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <footer style="margin-top:3rem">
