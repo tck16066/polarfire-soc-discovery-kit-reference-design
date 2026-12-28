@@ -133,12 +133,12 @@ Result: the CPU is stuck in that one load instruction.
 SSH dies. Ping still answers (the Ethernet engine is hardware).
 Only a power cycle recovers it.</div>
 
-<div class="fact"><b>The symptom that disguised everything:</b> a design that is <i>absent</i> (stock fabric, no slave on that port) and a design that is <i>present but broken</i> (didn't answer the burst) produce the <b>identical</b> symptom — a wedged bus. That is why "the counter hangs" could not distinguish "our design isn't loaded" from "our RTL has a bug." Chapter 14 explains the fix for that ambiguity (a signature block that always answers).</div>
+<div class="fact"><b>The symptom that disguised everything:</b> a design that is <i>absent</i> (stock fabric, no slave on that port) and a design that is <i>present but broken</i> (didn't answer the burst) produce the <b>identical</b> symptom — a wedged bus. That is why "the counter hangs" could not distinguish "our design isn't loaded" from "our RTL has a bug." Chapter 15 explains the fix for that ambiguity (a signature block that always answers).</div>
 
 <h2 id="golden">The golden rule: always answer</h2>
 <p>Every read must eventually produce <code>RVALID</code>; every write must eventually produce <code>BVALID</code> — even for an address you consider invalid. For an unmapped offset within your range, answer with <code>RRESP/BRESP = SLVERR</code> (or <code>DECERR</code> if you are a decoder). <b>Never leave a transaction unanswered.</b></p>
 
-<div class="hyp"><b>Why "never answer" is worse than "answer with an error":</b> AXI is a request/response bus with no negative acknowledgement and no timeout. If nobody answers, the master's load/store never retires. On this SoC there is also no SMMU/IOMMU in the device tree to intercept a bad fabric access — the MMU maps <code>0x60020000</code> as an ordinary valid page, so nothing faults; the core just waits. An answered error, by contrast, comes back as an AXI response, which the CPU turns into a <b>synchronous external abort</b> — visible (SIGBUS / kernel Oops) and recoverable. A well-built debug slave (Ch&nbsp;14) also protects you: put a signature register on a new slave port <i>before</i> you put a complicated peripheral there.</div>
+<div class="hyp"><b>Why "never answer" is worse than "answer with an error":</b> AXI is a request/response bus with no negative acknowledgement and no timeout. If nobody answers, the master's load/store never retires. On this SoC there is also no SMMU/IOMMU in the device tree to intercept a bad fabric access — the MMU maps <code>0x60020000</code> as an ordinary valid page, so nothing faults; the core just waits. An answered error, by contrast, comes back as an AXI response, which the CPU turns into a <b>synchronous external abort</b> — visible (SIGBUS / kernel Oops) and recoverable. A well-built debug slave (Ch&nbsp;15) also protects you: put a signature register on a new slave port <i>before</i> you put a complicated peripheral there.</div>
 
 <h2>What our Verilog actually does</h2>
 <p>The real file is <code>script_support/hdl/counter_axi_slave.v</code> (~261 lines). Its shape:</p>
@@ -171,7 +171,7 @@ else
 <div class="fact"><b>If your Verilog doesn't implement the protocol:</b> the transaction never completes. The CPU's load/store hangs, and with it the whole core. There is no error message — that is the point.</div>
 
 <h2>What to learn next</h2>
-<p>The Verilog side is done (Ch&nbsp;13/14). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch16-cookbook.html">Ch&nbsp;16</a>). Stage&nbsp;3 — DIP-switch gating and how an AXI error reaches Linux — remains the open design question.</p>
+<p>The Verilog side is done (Ch&nbsp;14/14). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch17-cookbook.html">Ch&nbsp;17</a>). Stage&nbsp;3 — DIP-switch gating and how an AXI error reaches Linux — remains the open design question.</p>
 <h2 id="references">References</h2>
 <ul>
 <li>ARM, <i>Introduction to AMBA AXI</i> (DEN 102202) — channels, handshake, AxLEN/AxSIZE/AxBURST, burst types: <a href="https://developer.arm.com/documentation/102202/">developer.arm.com/documentation/102202</a></li>

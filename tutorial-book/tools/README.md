@@ -2,7 +2,7 @@
 
 ## `gen_cookbook.py`
 
-Regenerates `tutorial-book/ch16-cookbook.html` from the committed design files,
+Regenerates `tutorial-book/ch17-cookbook.html` from the committed design files,
 so the cookbook's "every line" tables always match the real line numbers.
 
 ```bash
@@ -14,7 +14,7 @@ python3 tutorial-book/tools/gen_cookbook.py --sha <code-commit>
 
 # regenerate and sync the Mac working copy in one step:
 python3 tutorial-book/tools/gen_cookbook.py --sha <code-commit> \
-    --out ~/Desktop/fpga_book/ch16-cookbook.html
+    --out ~/Desktop/fpga_book/ch17-cookbook.html
 ```
 
 **Why it exists.** The chapter explains code line by line and links to
@@ -37,6 +37,6 @@ the same commit, bump `DEFAULT_SHA` (or pass `--sha`), and add a change-log row
 on the page.
 
 **Verified:** running the script against commit `ac33d0b` reproduces the
-committed `ch16-cookbook.html` byte-for-byte (sha256 match). If a regeneration
+committed `ch17-cookbook.html` byte-for-byte (sha256 match). If a regeneration
 differs, either the code changed (expected — update the notes/SHA) or the
 generator was edited without regenerating the page.

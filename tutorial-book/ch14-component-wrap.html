@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 13 — Component Wrap: From Verilog to SmartDesign — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 14 — Component Wrap: From Verilog to SmartDesign — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -18,7 +18,7 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 13 — Component Wrap: From Verilog to SmartDesign</h1>
+<h1>Chapter 14 — Component Wrap: From Verilog to SmartDesign</h1>
 <p class="sub">How a raw Verilog module becomes an instantiable component with a declared bus interface, and why Libero requires this step.</p>
 
 <h2>The problem: Libero doesn't instantiate raw Verilog</h2>
@@ -165,10 +165,10 @@ nohup xvfb-run -a ~/microchip/Libero_SoC_2026.1/Libero_SoC/Designer/bin64/libero
 <p>Even with the component Tcl written and sourced, <code>create_hdl_core</code> only works if the file is also registered in <b><code>script_support/hdl_source.tcl</code></b> (<code>import_files -library work -hdl_source hdl/counter_axi_slave.v</code>). Miss it and the command fails with <i>"You must specify either the 'file' parameter…"</i> — which reads like a Tcl syntax error but means "file not found in the project." All three registrations must agree: the .v on disk, the <code>import_files</code> line, and the component Tcl + its <code>source</code> line.</p>
 
 <h2>Next step</h2>
-<p>Synthesis validated the design; place-and-route and the programming job followed (<a href="ch11-smartdesign-to-bitstream.html">Ch 11</a>), and the counter now runs on the board. What remains is the device-tree node and the platform driver &mdash; yours.</p>
+<p>Synthesis validated the design; place-and-route and the programming job followed (<a href="ch12-smartdesign-to-bitstream.html">Ch 12</a>), and the counter now runs on the board. What remains is the device-tree node and the platform driver &mdash; yours.</p>
 
 <div class="nav">
-<a href="ch12-ip-reality-platform-bus.html">← Chapter 12</a>
+<a href="ch13-ip-reality-platform-bus.html">← Chapter 13</a>
 <a href="index.html">Index →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>

@@ -58,7 +58,7 @@ dl{margin:0}
 <dt>Where it appears</dt>
 <dd>Resource reports (<code>*_hier_resources.csv</code>, synthesis <code>.srr</code>). Our counter uses 129 LUTs + 144 DFFs.</dd>
 </dl>
-<div class="see-also">See also: <a href="#fabric">fabric</a>, <a href="ch14-testing.html">Chapter 14</a> (synthesis resource counts)</div>
+<div class="see-also">See also: <a href="#fabric">fabric</a>, <a href="ch15-testing.html">Chapter 15</a> (synthesis resource counts)</div>
 </div>
 
 <div class="term" id="mss-wrapper">
@@ -333,7 +333,7 @@ dl{margin:0}
 <dt>Why it matters for us</dt>
 <dd>After editing the driver, a green <code>bitbake</code> can still ship an old <code>.ko</code> if the rootfs task was cached; verify the artifact's content, not the build's exit code.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch16-cookbook.html#step-driver">Chapter 16, Step 14</a></div>
+<div class="see-also">See also: <a href="ch17-cookbook.html#step-driver">Chapter 17, Step 14</a></div>
 </div>
 
 <div class="term" id="hot-swap">
@@ -346,7 +346,7 @@ dl{margin:0}
 <dt>Why it matters for us</dt>
 <dd>The fast iteration loop for driver changes. It survives a reboot but not a rootfs re-flash &mdash; bake it into the image for durability.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch16-cookbook.html#step-driver">Chapter 16, Step 14.6</a></div>
+<div class="see-also">See also: <a href="ch17-cookbook.html#step-driver">Chapter 17, Step 14.6</a></div>
 </div>
 
 <div class="term" id="mmio">
@@ -398,7 +398,7 @@ dl{margin:0}
 <dt>How to run it</dt>
 <dd><code>iverilog -o sim counter_axi_slave.v counter_axi_slave_tb.v &amp;&amp; vvp sim</code>. Exit 0 with "ALL TESTS PASSED" on stdout.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (testing in depth)</div>
+<div class="see-also">See also: <a href="ch15-testing.html">Chapter 15</a> (testing in depth)</div>
 </div>
 
 <div class="term" id="iverilog">
@@ -411,7 +411,7 @@ dl{margin:0}
 <dt>Where it lives</dt>
 <dd>Installed on both the thinkpad (<code>/usr/bin/iverilog</code>) and the Xeon (installed Dec 10, 2026, version 12.0).</dd>
 </dl>
-<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (testing layers), <a href="ch02-environment.html">Chapter 2</a> (environment)</div>
+<div class="see-also">See also: <a href="ch15-testing.html">Chapter 15</a> (testing layers), <a href="ch02-environment.html">Chapter 2</a> (environment)</div>
 </div>
 
 <div class="term" id="xeon">
@@ -424,7 +424,7 @@ dl{margin:0}
 <dt>Toolchain</dt>
 <dd><b>Libero SoC 2026.1</b> (all builds run here — synthesis, place-and-route, job export), iverilog 12.0, yosys 0.63, verilator, and the 32-bit i686 runtime Libero's bitstream generator needs. It pulls its license from the thinkpad (<code>1702@tkemp-ThinkPad-T450s</code>). The thinkpad keeps the license server and the FlashPro5.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch02-environment.html">Chapter 2</a> (environment), <a href="ch14-testing.html">Chapter 14</a> (testing commands)</div>
+<div class="see-also">See also: <a href="ch02-environment.html">Chapter 2</a> (environment), <a href="ch15-testing.html">Chapter 15</a> (testing commands)</div>
 </div>
 
 <div class="term" id="hss">
@@ -439,7 +439,7 @@ dl{margin:0}
 <dt>Where it appears</dt>
 <dd>In the build flow: <code>SCRIPT_ARGS:HSS_UPDATE+EXPORT_FPE</code>. In the boot image: <code>script_support/hss-envm-wrapper.mpfs-disco-kit.hex</code>.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a> (the FIC bridge and address translation)</div>
+<div class="see-also">See also: <a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a> (the FIC bridge and address translation)</div>
 </div>
 
 <div class="term" id="envm">
@@ -452,7 +452,7 @@ dl{margin:0}
 <dt>How it's programmed</dt>
 <dd>Via FlashPro5 (JTAG) as part of the <code>.job</code> file, or from the microSD card at boot. The boot mode pins select the source.</dd>
 </dl>
-<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a></div>
 </div>
 
 <div class="term" id="flashpro5">
@@ -465,7 +465,7 @@ dl{margin:0}
 <dt>Why it matters</dt>
 <dd>It is how a built design gets onto the board: FlashPro Express runs the <code>.job</code> (which contains <b>FABRIC + SNVM</b>), programming resets the SoC, and on the next boot the system controller configures the fabric from sNVM — the new design runs. Expect the board to reboot and SSH to drop during programming.</dd>
 </dl>
-<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+<div class="see-also">See also: <a href="#hss">HSS</a>, <a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a></div>
 </div>
 
 
@@ -477,7 +477,7 @@ dl{margin:0}
 <dt>Why it bites</dt>
 <dd>The CPU side is 64-bit, our slave is 32-bit. The interconnect <b>splits</b>: one ordinary 32-bit <code>readl()</code> arrives as <code>ARLEN=1</code> — two beats. A slave written on the assumption "a register read is one beat" never answers the second beat, and because AXI has no timeout the <b>CPU hangs forever</b>. This is the bug that cost two days; the fix is to honour <code>LEN</code>, count beats, and assert <code>RLAST</code> on the last one.</dd>
 <dt>Where it appears</dt>
-<dd><a href="ch09-axi-slave-protocol.html#bursts">Chapter 9</a> (mechanics + diagram), <a href="ch14-testing.html#blind-spot">Chapter 14</a> (the test that was missing).</dd>
+<dd><a href="ch09-axi-slave-protocol.html#bursts">Chapter 9</a> (mechanics + diagram), <a href="ch15-testing.html#blind-spot">Chapter 15</a> (the test that was missing).</dd>
 </dl>
 <div class="see-also">See also: <a href="#axi">AXI</a>, <a href="#slverr">SLVERR</a></div>
 </div>
@@ -488,9 +488,9 @@ dl{margin:0}
 <dt>What it is</dt>
 <dd>One bit per byte lane of <code>WDATA</code> saying which bytes of a write are valid. <code>WSTRB=0011</code> means "update only the low two bytes".</dd>
 <dt>Why it matters</dt>
-<dd>Real masters (and the CPU's byte/halfword stores) use strobes. A slave that ignores them and latches all of <code>WDATA</code> will corrupt neighbouring bytes. Our first AXI4 rewrite also had a multi-driven register bug that the strobe test caught (Ch 14).</dd>
+<dd>Real masters (and the CPU's byte/halfword stores) use strobes. A slave that ignores them and latches all of <code>WDATA</code> will corrupt neighbouring bytes. Our first AXI4 rewrite also had a multi-driven register bug that the strobe test caught (Ch 15).</dd>
 </dl>
-<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a> (byte-strobe test)</div>
+<div class="see-also">See also: <a href="ch15-testing.html">Chapter 15</a> (byte-strobe test)</div>
 </div>
 
 <div class="term" id="slverr">
@@ -510,9 +510,9 @@ dl{margin:0}
 <dt>What it is</dt>
 <dd><b>Identity mapping</b>: the fabric crossbar's slave addresses are the same numbers the CPU uses (<code>0x60020000</code> means <code>0x60020000</code> on both sides). The device tree <code>ranges</code> entry for FIC0 confirms it: <code>child 0x60000000 → parent 0x60000000, size 0x20000000</code>.<br><b>Aliasing</b>: a different address that nonetheless returns data — leftover or mirrored memory. On this board <code>0x2xxxxxxx</code> answered reads with stable-looking values that are <b>not the fabric</b>.</dd>
 <dt>Why it matters</dt>
-<dd>An aliased read is more dangerous than a fault: it returns plausible numbers and invites a false model (we built an entire "clock is dead" theory on it). Before trusting data from an address, prove the mapping. A read of an address with no answering slave wedges the CPU instead of failing — see <a href="ch11-smartdesign-to-bitstream.html#address-model">Ch 11, the address model</a>.</dd>
+<dd>An aliased read is more dangerous than a fault: it returns plausible numbers and invites a false model (we built an entire "clock is dead" theory on it). Before trusting data from an address, prove the mapping. A read of an address with no answering slave wedges the CPU instead of failing — see <a href="ch12-smartdesign-to-bitstream.html#address-model">Ch 12, the address model</a>.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5</a>, <a href="ch11-smartdesign-to-bitstream.html#address-model">Chapter 11</a></div>
+<div class="see-also">See also: <a href="ch05-address-map.html">Chapter 5</a>, <a href="ch12-smartdesign-to-bitstream.html#address-model">Chapter 12</a></div>
 </div>
 
 <div class="term" id="aperture">
@@ -534,7 +534,7 @@ dl{margin:0}
 <dt>What it does in our design</dt>
 <dd>Our programming job contains <code>FABRIC SNVM</code>: the bitstream is written into sNVM, and every power-on the system controller auto-configures the fabric from it. That is why the flashed design <b>survives reboots</b> — verified Dec 13 (signature still answered after a power cycle).</dd>
 </dl>
-<div class="see-also">See also: <a href="#envm">eNVM</a>, <a href="#hss">HSS</a>, <a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a></div>
+<div class="see-also">See also: <a href="#envm">eNVM</a>, <a href="#hss">HSS</a>, <a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a></div>
 </div>
 
 <div class="term" id="boot-media">
@@ -554,9 +554,9 @@ dl{margin:0}
 <dt>What it is</dt>
 <dd>A deliberately trivial AXI slave whose only job is to answer <i>every</i> read in its range with a fixed magic value (<code>0xCAFEBABE</code> in ours). ~130 lines, burst-capable, cannot hang the bus.</dd>
 <dt>Why it matters</dt>
-<dd>It is the instrument that separates "the design isn't loaded" from "this specific peripheral is broken" — two hypotheses that otherwise produce the identical symptom (a wedged bus). Put one at a fresh address <i>before</i> debugging a complicated peripheral (<a href="ch11-smartdesign-to-bitstream.html#debug-method">Ch 11</a>). Also note the counter-check: an address <i>past</i> the block's end must <b>not</b> answer; if it does, you are seeing aliasing, not your slave.</dd>
+<dd>It is the instrument that separates "the design isn't loaded" from "this specific peripheral is broken" — two hypotheses that otherwise produce the identical symptom (a wedged bus). Put one at a fresh address <i>before</i> debugging a complicated peripheral (<a href="ch12-smartdesign-to-bitstream.html#debug-method">Ch 12</a>). Also note the counter-check: an address <i>past</i> the block's end must <b>not</b> answer; if it does, you are seeing aliasing, not your slave.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch14-testing.html">Chapter 14</a>, <a href="ch11-smartdesign-to-bitstream.html#debug-method">Chapter 11 (debug methodology)</a></div>
+<div class="see-also">See also: <a href="ch15-testing.html">Chapter 15</a>, <a href="ch12-smartdesign-to-bitstream.html#debug-method">Chapter 12 (debug methodology)</a></div>
 </div>
 
 <div class="term" id="heartbeat">
@@ -578,7 +578,7 @@ dl{margin:0}
 <dt>How to defeat it</dt>
 <dd>(1) Archive/delete the project directory so the flow must regenerate — the log must say "Creating a new project". (2) Grep the synthesis log for a symbol you added; zero hits means it is not in the build. (3) Check the output file's timestamp/size. (4) Distrust "it built fine" as evidence of anything.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Chapter 11, "the trap that cost two days"</a></div>
+<div class="see-also">See also: <a href="ch12-smartdesign-to-bitstream.html#fresh-project">Chapter 12, "the trap that cost two days"</a></div>
 </div>
 
 <div class="term" id="fit-image">
@@ -638,7 +638,7 @@ dl{margin:0}
 <dt>What it does</dt><dd><code>MODULE_DEVICE_TABLE(of, ids)</code> in a driver emits matching <code>alias</code> lines into <code>/lib/modules/.../modules.alias</code>; udev reads a device's modalias and autoloads the module that claims it. Debug value: <code>cat /sys/bus/platform/devices/60020000.counter/modalias</code> shows what the device is looking for.</dd>
 <dt>Where it appears</dt><dd><code>/sys/bus/*/devices/*/modalias</code>; the driver's <code>of_match_table</code>.</dd>
 </dl>
-<div class="see-also">See also: <a href="ch12-ip-reality-platform-bus.html#binding">Chapter 12, "How the match actually happens"</a></div>
+<div class="see-also">See also: <a href="ch13-ip-reality-platform-bus.html#binding">Chapter 13, "How the match actually happens"</a></div>
 </div>
 
 <div class="term" id="probe">
@@ -646,9 +646,9 @@ dl{margin:0}
 <dl>
 <dt>What it is</dt><dd>The driver callback the kernel calls when a device binds to a driver that matches it — for platform devices, <code>int (*probe)(struct platform_device *pdev)</code>.</dd>
 <dt>What it does</dt><dd>Maps the device's registers (<code>devm_platform_ioremap_resource()</code> turns the DT <code>reg</code> into a kernel virtual address), claims resources, and makes the device usable. Using <code>devm_*</code> APIs ties teardown to the device, so the driver rarely needs an explicit remove path. Bind/unbind by hand with <code>echo &lt;device&gt; &gt; /sys/bus/platform/drivers/&lt;drv&gt;/{bind,unbind}</code>.</dd>
-<dt>Where it appears</dt><dd>Every Linux driver; the counter's minimal example is in <a href="ch12-ip-reality-platform-bus.html#binding">ch12</a>.</dd>
+<dt>Where it appears</dt><dd>Every Linux driver; the counter's minimal example is in <a href="ch13-ip-reality-platform-bus.html#binding">ch12</a>.</dd>
 </dl>
-<div class="see-also">See also: <a href="#platform-driver">platform driver</a>, <a href="ch12-ip-reality-platform-bus.html#binding">Chapter 12</a></div>
+<div class="see-also">See also: <a href="#platform-driver">platform driver</a>, <a href="ch13-ip-reality-platform-bus.html#binding">Chapter 13</a></div>
 </div>
 
 <div class="term" id="initramfs">
@@ -688,7 +688,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Turns an OS update into an atomic choice — the usual answer (RAUC, Mender, SWUpdate). This board has one rootfs partition, so the update is instead done from the initramfs (download &rarr; verify &rarr; <code>dd</code> &rarr; <code>resize2fs</code> &rarr; <code>switch_root</code>), which is not on the partition being written.</dd>
 <dt>Where it appears</dt><dd>Concept only (not used here): <a href="ch07-linux-side.html#update-without-ab">Chapter 7, "Why: updating the rootfs without an A/B scheme"</a>.</dd>
 </dl>
-<div class="see-also">See also: <a href="#initramfs">initramfs</a>, <a href="ch16-cookbook.html#step-update">Chapter 16, Step 13</a></div>
+<div class="see-also">See also: <a href="#initramfs">initramfs</a>, <a href="ch17-cookbook.html#step-update">Chapter 17, Step 13</a></div>
 </div>
 
 <div class="term" id="layer">
@@ -718,7 +718,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>The override mechanism of the layer system. E.g. <code>linux-mchp_%.bbappend</code> sets <code>INITRAMFS_IMAGE</code>; <code>mchp-base-image.bbappend</code> adds to <code>IMAGE_INSTALL</code> and uses <code>EXTRA_USERS_PARAMS:remove</code> to cancel a <code>local.conf</code> setting. The <code>%</code> in the name matches the recipe's version; <code>FILESEXTRAPATHS:prepend := "${THISDIR}/files:"</code> is the idiom that lets a bbappend carry its own <code>files/</code>.</dd>
 <dt>Where it appears</dt><dd><code>meta-tkemp/recipes-*</code>: <code>dt-overlay-mchp_git.bbappend</code>, <code>mchp-base-image.bbappend</code>, <code>linux-mchp_%.bbappend</code>.</dd>
 </dl>
-<div class="see-also">See also: <a href="#recipe">recipe</a>, <a href="#layer">layer</a>, <a href="ch16-cookbook.html#yocto-layer">Chapter 16, Step 11</a></div>
+<div class="see-also">See also: <a href="#recipe">recipe</a>, <a href="#layer">layer</a>, <a href="ch17-cookbook.html#yocto-layer">Chapter 17, Step 11</a></div>
 </div>
 
 <div class="term" id="interrupt">
@@ -726,9 +726,9 @@ dl{margin:0}
 <dl>
 <dt>What it is</dt><dd>A level-sensitive, active-high signal from a peripheral to the processor. Instead of the CPU polling a register in a loop ("anything yet?"), the hardware asserts the line when something happens, and the CPU handles it when it can.</dd>
 <dt>What it does</dt><dd>Inverts the polling relationship: the hardware <i>pushes</i> attention instead of the CPU <i>pulling</i> data. The driver's IRQ handler wakes a wait queue; userspace blocked in <code>poll()</code>/<code>epoll</code> wakes and calls <code>read()</code>.</dd>
-<dt>Where it appears</dt><dd>The counter's interrupt path: <code>COUNTER_AXI_SLAVE.irq</code> &rarr; <code>MSS_INT_F2M[1]</code> &rarr; PLIC IRQ 119 &rarr; driver handler &rarr; userspace <code>poll()</code>/<code>read()</code>. Full teaching: <a href="ch15-interrupts.html">Chapter 15</a>.</dd>
+<dt>Where it appears</dt><dd>The counter's interrupt path: <code>COUNTER_AXI_SLAVE.irq</code> &rarr; <code>MSS_INT_F2M[1]</code> &rarr; PLIC IRQ 119 &rarr; driver handler &rarr; userspace <code>poll()</code>/<code>read()</code>. Full teaching: <a href="ch16-interrupts.html">Chapter 16</a>.</dd>
 </dl>
-<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="f2m">
@@ -738,7 +738,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Carries interrupt requests from fabric logic (like our counter) into the MSS, where the PLIC routes them to a RISC-V hart. Level-sensitive, active-high: the source must hold the line asserted until serviced.</dd>
 <dt>Where it appears</dt><dd><code>MPFS_DISCOVERY_KIT.tcl</code> connects fabric interrupt outputs to <code>MSS_WRAPPER_0:MSS_INT_F2M[n]</code>. The counter uses <code>MSS_INT_F2M[1]</code> &rarr; PLIC IRQ 119. The DMA uses <code>MSS_INT_F2M[2]</code> &rarr; PLIC 120.</dd>
 </dl>
-<div class="see-also">See also: <a href="#m2f">M2F</a>, <a href="#plic">PLIC</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#m2f">M2F</a>, <a href="#plic">PLIC</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="m2f">
@@ -748,7 +748,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Allows the MSS (CPU side) to interrupt fabric logic — e.g., a timing event poking a fabric block. Not used by the counter (the counter is fabric logic interrupting the MSS, which is F2M).</dd>
 <dt>Where it appears</dt><dd>The H2F interrupt controller (MSS TRM &sect;4.12.16) manages both directions. The counter does not use M2F.</dd>
 </dl>
-<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="plic">
@@ -758,7 +758,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Routes each global interrupt to a chosen RISC-V hart, with priority and threshold configuration. The hart claims the interrupt via the PLIC's claim/complete register. <b>This is what Linux uses</b> — every device-tree node declares <code>interrupt-parent = &lt;&amp;plic&gt;</code>.</dd>
 <dt>Where it appears</dt><dd>Device tree: <code>interrupt-parent = &lt;&amp;plic&gt;; interrupts = &lt;119&gt;;</code> for the counter. The counter's F2M[1] line maps to PLIC IRQ 119 (formula: PLIC IRQ = 118 + F2M line number).</dd>
 </dl>
-<div class="see-also">See also: <a href="#clint">CLINT</a>, <a href="#f2m">F2M</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#clint">CLINT</a>, <a href="#f2m">F2M</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="clint">
@@ -768,7 +768,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Handles the kernel's scheduler timer and inter-processor interrupts. <b>You cannot hang a peripheral on the CLINT</b> — it has no slot for fabric interrupts. Peripheral interrupts go through the PLIC (global) or direct/local hart lines (bare-metal only).</dd>
 <dt>Where it appears</dt><dd>Concept only for this project (the counter uses the PLIC, not the CLINT). The CLINT is part of the MSS hard silicon; Linux's scheduler/timer code uses it.</dd>
 </dl>
-<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="h2f">
@@ -778,7 +778,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>Exposes the F2M and M2F lines as fixed-count, individually configurable interrupt ports. Level-sensitive, active-high. The source must hold the interrupt asserted until serviced. The H2F controller is hard silicon — it exists whether or not we design anything; our job is only to connect fabric logic to its inputs.</dd>
 <dt>Where it appears</dt><dd>MSS TRM &sect;4.12.16. The counter's interrupt path goes through the H2F controller's F2M[1] input.</dd>
 </dl>
-<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#m2f">M2F</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#f2m">F2M</a>, <a href="#m2f">M2F</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="local-interrupt">
@@ -788,7 +788,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>A bare-metal / low-latency feature. <b>Not what a Linux driver uses</b>: Linux's RISC-V interrupt model receives device interrupts through the PLIC, and there is no device-tree binding or driver API for direct local lines. Direct routing also pins the interrupt to one core, breaking CPU hotplug or suspend.</dd>
 <dt>Where it appears</dt><dd>The MSS TRM's routing table (Table 6-1) shows which hart each fabric interrupt can be wired to locally. The counter does <b>not</b> use direct/local routing — it uses the PLIC path (<code>interrupt-parent = &lt;&amp;plic&gt;</code>).</dd>
 </dl>
-<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#plic">PLIC</a>, <a href="#clint">CLINT</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <div class="term" id="interrupt-storm">
@@ -798,7 +798,7 @@ dl{margin:0}
 <dt>What it does</dt><dd>The core spins in the handler and nothing else runs. The fix is for the peripheral to <b>clear</b> the pending interrupt so the level drops.</dd>
 <dt>Where it appears</dt><dd>The counter's interrupt must be cleared (e.g., a register write or read-to-clear) once the driver enables it. Asserting the line without enabling it is harmless (the line just sits high); the storm only happens once the driver + device tree go in.</dd>
 </dl>
-<div class="see-also">See also: <a href="#interrupt">interrupt</a>, <a href="ch15-interrupts.html">Chapter 15</a></div>
+<div class="see-also">See also: <a href="#interrupt">interrupt</a>, <a href="ch16-interrupts.html">Chapter 16</a></div>
 </div>
 
 <footer style="margin-top:3rem">

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 15 — Interrupts: From Fabric Signal to Linux Driver — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 16 — Interrupts: From Fabric Signal to Linux Driver — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -22,7 +22,7 @@ footer{margin-top:2.5rem;color:var(--muted);font-size:.85rem;border-top:1px soli
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 15 — Interrupts: From Fabric Signal to Linux Driver</h1>
+<h1>Chapter 16 — Interrupts: From Fabric Signal to Linux Driver</h1>
 <p class="sub">How a peripheral in the fabric gets the CPU's attention without being asked, and how we wire the counter's interrupt all the way to a Linux <code>poll()</code>/<code>read()</code>. Every MSS interrupt fact traced to the PolarFire SoC MSS Technical Reference Manual; every design fact traced to a file.</p>
 
 <h2>Why you should care</h2>
@@ -177,7 +177,7 @@ driver's read() does readl() over AXI &rarr; returns the counter value</div>
 <li><b>Asserted but not enabled</b> (no driver, no device-tree <code>interrupts</code>): harmless. The line sits high; the PLIC never routes it; no storm. This is why it is safe to build and flash the hardware path before wiring the driver.</li>
 <li><b>Enabled and never cleared:</b> storm. Clearing becomes mandatory the moment the driver + device tree go in.</li>
 </ul>
-<p>For the counter, the implemented design is a <b>pending</b> bit in <code>IRQ_STATUS</code> at offset <code>0x08</code>: set when the 1 Hz count updates, cleared by a write-1-to-clear write to that register. If a clear coincides with a new increment, the increment wins, so an event is not silently dropped. The exact RTL and testbench are in the <a href="ch16-cookbook.html">cookbook</a>.</p>
+<p>For the counter, the implemented design is a <b>pending</b> bit in <code>IRQ_STATUS</code> at offset <code>0x08</code>: set when the 1 Hz count updates, cleared by a write-1-to-clear write to that register. If a clear coincides with a new increment, the increment wins, so an event is not silently dropped. The exact RTL and testbench are in the <a href="ch17-cookbook.html">cookbook</a>.</p>
 
 <h2 id="poll-vs-pending">The pending bit is hardware truth — but poll() needs software truth</h2>
 <p>The handler has to do one more thing, and running the board is the only way you find out why. Because the interrupt is level-held, the handler <b>must</b> pull the line back down: it write-1-to-clears the pending bit at <code>0x08</code>. That is exactly right for the PLIC — once the level drops, the controller stops re-delivering and there is no storm. But it sets a trap for <code>poll()</code>.</p>
@@ -205,18 +205,18 @@ static unsigned int tkemp_poll(struct file *filp, struct poll_table_struct *wait
 <div class="fact"><b>Verified on the board, Dec 28, 2026.</b> With the flag in place, a <code>poll()</code> that first drains any stale event wakes on a <i>fresh</i> tick in 0.3&ndash;0.7&nbsp;s, repeatedly, and survives a clean reboot. The rate stays at ~1&nbsp;Hz — proof the W1C write really is deasserting the level, so there is no storm.</div>
 
 <h2>Where we are &rarr; what to learn next</h2>
-<p>This chapter owns the <i>concept</i>: what an interrupt is, the three mechanisms, the routing table, the line choice, and the plumbing path. The executable recipe — the exact RTL, the exact Tcl edits, and the build/verify steps — lives in the <a href="ch16-cookbook.html">cookbook</a>. To go deeper on any piece:</p>
+<p>This chapter owns the <i>concept</i>: what an interrupt is, the three mechanisms, the routing table, the line choice, and the plumbing path. The executable recipe — the exact RTL, the exact Tcl edits, and the build/verify steps — lives in the <a href="ch17-cookbook.html">cookbook</a>. To go deeper on any piece:</p>
 <ul>
 <li><b>How the DMA's interrupt is wired today</b> (the template we copied): <a href="ch04-fic0-topology.html">Ch 4 — The FIC0 Topology</a>.</li>
 <li><b>The device tree and the platform driver</b> the interrupt plugs into: <a href="ch07-linux-side.html">Ch 7 — The Linux Side</a>.</li>
 <li><b>The AXI register side</b> that <code>read()</code> ultimately uses: <a href="ch09-axi-slave-protocol.html">Ch 9 — The AXI Slave Protocol</a>.</li>
-<li><b>The step-by-step wiring procedure</b>: <a href="ch16-cookbook.html">Ch 16 — The Cookbook</a>.</li>
+<li><b>The step-by-step wiring procedure</b>: <a href="ch17-cookbook.html">Ch 17 — The Cookbook</a>.</li>
 </ul>
 
 <div class="nav">
-<a href="ch14-testing.html">&larr; Chapter 14</a>
+<a href="ch15-testing.html">&larr; Chapter 15</a>
 <a class="home" href="index.html">&#8962; Home</a>
-<a href="ch16-cookbook.html">The Cookbook &rarr;</a>
+<a href="ch17-cookbook.html">The Cookbook &rarr;</a>
 </div>
 <footer><a class="top" href="index.html">&uarr; Back to index</a></footer>
 </div>

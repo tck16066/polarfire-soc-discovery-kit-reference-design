@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ch 11 — The Counter Peripheral in Verilog — PolarFire FIC0/AXI Tutorial Book</title>
+<link rel="stylesheet" href="book.css">
+<link rel="stylesheet" href="viewer.css">
+<style>
+.diagram{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:1rem;margin:1rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.4;overflow-x:auto;white-space:pre}
+.snippet{background:#1e1e2e;color:#cdd6f4;border-radius:8px;padding:.8rem 1rem;margin:.8rem 0;font-family:ui-monospace,monospace;font-size:.82rem;line-height:1.45;overflow-x:auto}
+.snippet .cm{color:#6c7086}
+.snippet .kw{color:#89b4fa}
+.snippet .str{color:#a6e3a1}
+.snippet .num{color:#fab387}
+table th{background:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Chapter 11 — The Counter Peripheral in Verilog</h1>
+<p class="sub">The whole peripheral, read from the outside in: the architecture first, the register contract next, then every one of the 261 lines of <code>counter_axi_slave.v</code> — what it does, and which Verilog idea it teaches.</p>
+
+<div class="fact"><b>This is the chapter where Verilog stops being a language and becomes a circuit you can point at.</b> You have the protocol (<a href="ch09-axi-slave-protocol.html">Ch 9</a>) and the mental model (<a href="ch10-software-to-verilog.html">Ch 10</a>). The subject here is the real file: <code>script_support/hdl/counter_axi_slave.v</code> — 261 lines, the design that is running on the board. Read §The architecture first (it gives you the map), then §Line by line top to bottom.</div>
+
+<p class="sub">The file described is at commit <code>fe9054e</code> (the same content as the current HEAD), sha256 <code>08f26c13…</code>. <a href="ch17-cookbook.html">Chapter 17 — The Cookbook</a> has the clickable GitHub link for every line; this chapter is for understanding it.</p>
+
+<h2>How the file is organised</h2>
+<table>
+<tr><th>Lines</th><th>What it is</th></tr>
+<tr><td>1–15</td><td>File header, <code>`default_nettype none</code></td></tr>
+<tr><td>17–71</td><td>The module port list — the contract with the fabric</td></tr>
+<tr><td>73–78</td><td>Constants and the AXI response encodings</td></tr>
+<tr><td>80–88</td><td>The 1 Hz tick: a 27-bit divider</td></tr>
+<tr><td>90–103</td><td>Counter and heartbeat registers</td></tr>
+<tr><td>105–170</td><td>The read path (AR → R)</td></tr>
+<tr><td>172–228</td><td>The write path (AW/W → B)</td></tr>
+<tr><td>230–247</td><td>The interrupt pending flag</td></tr>
+<tr><td>249–261</td><td>Simulation-only VCD dump, <code>endmodule</code></td></tr>
+</table>
+
+<h2>The architecture: one peripheral, four jobs</h2>
+
+<p>The peripheral is a <b>register file with a 1 Hz timebase and a level interrupt</b>. Everything else is plumbing that lets the AXI bus reach the registers. Said as four jobs:</p>
+
+<ol>
+<li><b>A timebase.</b> A 27-bit divider counts <code>ACLK</code> (125 MHz) and emits <code>tick_1hz</code> — a one-clock-wide pulse every 125,000,000 cycles, i.e. once per second.</li>
+<li><b>State.</b> Four registers: <code>counter</code> (increments on each tick), <code>heartbeat</code> (increments on every clock), <code>base</code> (software-written), and <code>irq_pending</code> (a one-bit flag set by each tick).</li>
+<li><b>Two bus state machines.</b> The <i>read path</i> accepts an AR address and returns ARLEN+1 beats of data; the <i>write path</i> accepts AW, consumes W beats (writes <code>base</code> and services the W1C), and answers with a B response. They are independent and can be in flight at the same time.</li>
+<li><b>An interrupt output.</b> <code>IRQ</code> is simply <code>irq_pending</code>: high while software has not cleared the pending bit (cleared by writing 1 to <code>0x08</code>).</li>
+</ol>
+
+<div class="diagram">                              counter_axi_slave   (one clock: ACLK, one reset: ARESETn)
+
+   ACLK 125 MHz ────────────────►┌─────────────────┐
+   ARESETn ────────────────────►│ 27-bit divider  ├──── tick_1hz  ──────┬────────────┬──────────┐
+                                 └─────────────────┘                     │            │          │
+                                                                         ▼            ▼          ▼
+                                                                  ┌───────────┐  ┌───────────┐ ┌───────────┐
+                                                                  │  counter  │  │irq_pending│ │ heartbeat │
+                                                                  │  (0x00)   │  │  (0x08)   │ │  (0x0C)   │
+                                                                  └─────┬─────┘  └─────▲─────┘ └─────┬─────┘
+                                                                        │              │             │
+   AXI read:  AR ──►[ read FSM ]──► 4:1 register mux ◄──────────────────┴──────────────┼─────────────┘
+              R  ◄──            0x00 = base+counter, 0x04 = base, 0x08 = {0,irq_pending}, 0x0C = heartbeat
+                                                                                        │
+   AXI write: AW/W ─►[ write FSM ]──► base (0x04, byte-strobed) ─────────────────────────┘
+              B  ◄──              └── W1C to 0x08 ──► clears irq_pending
+                                                                                        │
+   IRQ (level) ◄──────────────────────────────────────────────────────────── irq_pending
+         │
+         └──► MSS_INT_F2M[1] ──► PLIC 119 ──► CPU  (see Ch 16)</div>
+
+<p>Read the diagram as three separate stories that share the clock and the register file:</p>
+<ul>
+<li><b>Counting:</b> ACLK → divider → <code>tick_1hz</code> → <code>counter</code> and <code>irq_pending</code>.</li>
+<li><b>Reading:</b> the read FSM picks one of four values based on <code>ARADDR[7:0]</code> and puts it on <code>RDATA</code>.</li>
+<li><b>Writing:</b> the write FSM turns a W beat into a byte-strobed write of <code>base</code>, or (if the address is 0x08) a write-1-to-clear of <code>irq_pending</code>.</li>
+</ul>
+
+<h2>The contract with software — the register map</h2>
+<p>Every other piece of the design exists to serve these four words. The offsets are relative to the peripheral's base (the crossbar has already decoded the full 32-bit address; this module sees only the low byte for the register):</p>
+
+<table>
+<tr><th>Offset</th><th>Name</th><th>Access</th><th>Read returns</th><th>Write effect</th></tr>
+<tr><td><code>0x00</code></td><td>COUNTER</td><td>RO</td><td><code>base + counter</code></td><td>ignored — responds OKAY</td></tr>
+<tr><td><code>0x04</code></td><td>BASE</td><td>RW</td><td><code>base</code></td><td>replaces the enabled byte lanes (WSTRB)</td></tr>
+<tr><td><code>0x08</code></td><td>IRQ_STATUS</td><td>RO/W1C</td><td><code>{31'd0, irq_pending}</code></td><td>writing 1 to bit 0 clears the pending flag</td></tr>
+<tr><td><code>0x0C</code></td><td>HEARTBEAT</td><td>RO</td><td><code>heartbeat</code> (increments every ACLK)</td><td>ignored</td></tr>
+</table>
+
+<div class="fact"><b>Why COUNTER reads as <code>base + counter</code>:</b> the counter is free-running and is never reset by software. "Set the counter to X" is done by writing <code>base = X − counter</code>; all later reads show <code>base + counter</code>, which keeps counting. This avoids a write that would race the clock and lets a reader see the sum at the instant it reads — the adder is combinational, not a stored value.</div>
+
+<p>Unmapped offsets inside the aperture answer <code>SLVERR</code> on a single-beat read (and reads return 0). That is <a href="ch09-axi-slave-protocol.html#golden">the golden rule from Ch 9</a>: never leave a transaction unanswered. Writes to the read-only registers are accepted with <code>OKAY</code> and do nothing — a no-op, not an error.</p>
+
+<h2>Line by line</h2>
+
+<h3>1. Header and <code>`default_nettype none</code> — lines 1–15</h3>
+<div class="snippet"><span class="cm">// counter_axi_slave.v  — burst-capable AXI4 slave (register file) + heartbeat</span>
+<span class="cm">// ... ROOT-CAUSE FIX: the MSS issues 64-bit AXI reads/writes. The CoreAXI4INTERCONNECT</span>
+<span class="cm">// splits these into a 2-beat burst (ARLEN=1 / AWLEN=1) for this 32-bit slave ...</span>
+
+<span class="kw">`default_nettype none</span></div>
+
+<ul>
+<li><b>The comment block</b> is the file's contract with the future reader: what it is, what shape of transaction it must accept (any <code>ARLEN</code>/<code>AWLEN</code>), and the one bug the burst support fixes (a 64-bit master read arrives as a 2-beat burst at a 32-bit slave). Read it before trusting anything below.</li>
+<li><b><code>`default_nettype none</code></b> — the leading backtick marks a compiler directive (Verilog's preprocessor-like switch). By default, an undeclared identifier in a port connection becomes an implicit 1-bit wire — so one typo in a signal name silently connects the wrong single wire and the logic is wrong without a warning. <code>none</code> turns those into compile errors. The file ends with <code>`default_nettype wire</code> (line 261) to restore the default for everything compiled after it.</li>
+</ul>
+
+<h3>2. The module and its port list — lines 17–71</h3>
+<div class="snippet"><span class="kw">module</span> counter_axi_slave (
+    <span class="kw">input  wire</span>        ACLK,
+    <span class="kw">input  wire</span>        ARESETn,
+
+    <span class="kw">output wire</span>        IRQ,            <span class="cm">// level interrupt -&gt; MSS_INT_F2M[1] (PLIC 119)</span>
+
+    <span class="kw">input  wire</span> [7:0]  AWID,
+    <span class="kw">input  wire</span> [31:0] AWADDR,
+    ...
+    <span class="kw">input  wire</span>        AWVALID,
+    <span class="kw">output wire</span>        AWREADY,
+    ...</div>
+
+<p>The port list <b>is the component's physical shape</b> — the exact set of pins that the bus-interface wrapper connects to the SmartDesign (Ch 14). Each line has the same form:</p>
+<ul>
+<li><b><code>input</code>/<code>output</code></b> — direction. An input is driven by the outside world; an output is driven by this module.</li>
+<li><b><code>wire</code></b> — a net: a wire, not storage. (Storage in Verilog is <code>reg</code>; see the registers below.)</li>
+<li><b><code>[7:0]</code></b> — a vector of 8 wires. (For example <code>AWID[7:0]</code>; <code>AWADDR[31:0]</code> is 32; <code>AWUSER[0:0]</code> is a 1-bit vector.)</li>
+<li><b>name</b> — the AXI4 signal name (Ch 9 defined them).</li>
+</ul>
+
+<table>
+<tr><th>Group</th><th>Signals in the list (widths in brackets)</th><th>Direction</th></tr>
+<tr><td>Clock/reset</td><td><code>ACLK</code>, <code>ARESETn</code></td><td>in</td></tr>
+<tr><td>Interrupt</td><td><code>IRQ</code></td><td>out</td></tr>
+<tr><td>AW — write address</td><td><code>AWID[7:0]</code> <code>AWADDR[31:0]</code> <code>AWLEN[7:0]</code> <code>AWSIZE[2:0]</code> <code>AWBURST[1:0]</code> <code>AWLOCK</code> <code>AWCACHE[3:0]</code> <code>AWPROT[2:0]</code> <code>AWQOS[3:0]</code> <code>AWREGION[3:0]</code> <code>AWVALID</code> <code>AWREADY</code> <code>AWUSER[0:0]</code></td><td>all in except <code>AWREADY</code> (out)</td></tr>
+<tr><td>W — write data</td><td><code>WDATA[31:0]</code> <code>WSTRB[3:0]</code> <code>WLAST</code> <code>WVALID</code> <code>WREADY</code> <code>WUSER[0:0]</code></td><td>all in except <code>WREADY</code> (out)</td></tr>
+<tr><td>B — write response</td><td><code>BID[7:0]</code> <code>BRESP[1:0]</code> <code>BVALID</code> <code>BREADY</code> <code>BUSER[0:0]</code></td><td>all out except <code>BREADY</code> (in)</td></tr>
+<tr><td>AR — read address</td><td><code>ARID[7:0]</code> <code>ARADDR[31:0]</code> <code>ARLEN[7:0]</code> <code>ARSIZE[2:0]</code> <code>ARBURST[1:0]</code> <code>ARLOCK</code> <code>ARCACHE[3:0]</code> <code>ARPROT[2:0]</code> <code>ARQOS[3:0]</code> <code>ARREGION[3:0]</code> <code>ARVALID</code> <code>ARREADY</code> <code>ARUSER[0:0]</code></td><td>all in except <code>ARREADY</code> (out)</td></tr>
+<tr><td>R — read data</td><td><code>RID[7:0]</code> <code>RDATA[31:0]</code> <code>RRESP[1:0]</code> <code>RLAST</code> <code>RVALID</code> <code>RREADY</code> <code>RUSER[0:0]</code></td><td>all out except <code>RREADY</code> (in)</td></tr>
+</table>
+
+<p><b>What the design does with them:</b> it <i>uses</i> the address, length, ID, VALID/READY and data signals; it <i>accepts and ignores</i> the rest (<code>AWSIZE</code>, <code>AWBURST</code>, <code>AWLOCK</code>, <code>AWCACHE</code>, <code>AWPROT</code>, <code>AWQOS</code>, <code>AWREGION</code>, and the AR equivalents). They are in the port list because an AXI4 bus interface (BIF) definition requires them — a port that is not listed cannot be connected (Ch 14). "Ignorable" is the protocol's own word: a slave is allowed not to use them, but it must still have the pin and never leave an output undriven. The <code>USER</code> outputs are passed through from the corresponding inputs (the design's choice; they are not part of the address/data path).</p>
+
+<div class="fact"><b>Two width details worth noticing.</b> <code>AWLEN[7:0]</code> holds a count of 0–255 <i>minus one</i>, so a burst can be 1–256 beats (Ch 9). <code>WSTRB[3:0]</code> is one bit per byte of the 32-bit <code>WDATA</code>: bit 0 enables byte 0, etc. Both widths come straight out of the AXI4 specification.</div>
+
+<h3>3. Constants — lines 73–78</h3>
+<div class="snippet">    <span class="kw">localparam</span> [7:0] REG_COUNTER    = <span class="num">8'h00</span>;
+    <span class="kw">localparam</span> [7:0] REG_BASE       = <span class="num">8'h04</span>;
+    <span class="kw">localparam</span> [7:0] REG_IRQ_STATUS = <span class="num">8'h08</span>;   <span class="cm">// IRQ pending (RO; write-1-to-clear)</span>
+    <span class="kw">localparam</span> [7:0] REG_HEARTBEAT  = <span class="num">8'h0C</span>;
+    <span class="kw">localparam</span> [1:0] RESP_OKAY   = <span class="num">2'b00</span>;
+    <span class="kw">localparam</span> [1:0] RESP_SLVERR = <span class="num">2'b10</span>;   <span class="cm">// AXI: SLVERR=10 (2'b01 is EXOKAY)</span></div>
+
+<ul>
+<li><b><code>localparam</code></b> — a named constant that exists only inside this module (compare <code>parameter</code>, which can be overridden from outside). Use constants instead of magic numbers so the register map appears once.</li>
+<li><b><code>8'h00</code>, <code>2'b10</code></b> — a sized literal: <i>width</i>'<i>base</i><i>value</i>. <code>8'h00</code> is eight bits in hex; <code>2'b10</code> is two bits in binary.</li>
+<li><b>The response codes are the AXI4 spec's encodings:</b> <code>OKAY = 2'b00</code>, <code>EXOKAY = 2'b01</code>, <code>SLVERR = 2'b10</code>, <code>DECERR = 2'b11</code>. The comment after <code>RESP_SLVERR</code> is there because <code>2'b01</code> is a plausible-looking wrong guess — it means "exclusive access OK", not "error". If you write 2'b01 as you mean an error, the master sees a success response to a failed access. Keep the spec's table next to the constant.</li>
+</ul>
+
+<h3>4. The 1 Hz tick — lines 80–88</h3>
+<div class="snippet">    <span class="cm">// ---------------- 1 Hz divider (125 MHz) ----------------</span>
+    <span class="kw">localparam</span> [26:0] CLK_DIV_MAX = <span class="num">27'd125_000_000</span> - <span class="num">1</span>;
+    <span class="kw">reg</span> [26:0] clk_div;
+    <span class="kw">wire</span> tick_1hz = (clk_div == CLK_DIV_MAX);
+    <span class="kw">always</span> @(<span class="kw">posedge</span> ACLK <span class="kw">or negedge</span> ARESETn) <span class="kw">begin</span>
+        <span class="kw">if</span> (!ARESETn) clk_div &lt;= <span class="num">27'd0</span>;
+        <span class="kw">else if</span> (tick_1hz) clk_div &lt;= <span class="num">27'd0</span>;
+        <span class="kw">else</span> clk_div &lt;= clk_div + <span class="num">1'b1</span>;
+    <span class="kw">end</span></div>
+
+<ul>
+<li><b><code>CLK_DIV_MAX = 125_000_000 − 1</code></b>. The divider counts 0 … 124,999,999 — that is 125,000,000 values. 27 bits is enough because 2<sup>27</sup> = 134,217,728 ≥ 125,000,000 (the same arithmetic as Ch 10's "increment every second"). The <code>− 1</code> is because counting starts at 0 and the last state <i>is</i> the tick.</li>
+<li><b><code>reg [26:0] clk_div</code></b> — 27 flip-flops that hold the current count. A <code>reg</code> is the storage element; its value is changed only inside an <code>always</code> block on a clock edge.</li>
+<li><b><code>wire tick_1hz = (clk_div == CLK_DIV_MAX);</code></b> — a comparator, not a register: it is 1 whenever the count is at its last value, so tick is true for exactly one ACLK cycle per second. This is an <b>enable</b>, not a clock: every flip-flop in the design still runs on ACLK; tick only tells the counters "now". Using a divided signal as a clock would create a new clock domain — a separate family of problems we deliberately avoid.</li>
+<li><b><code>always @(posedge ACLK or negedge ARESETn)</code></b> — the event list: the block runs on every rising ACLK edge, and immediately when ARESETn falls. This is the standard asynchronous reset idiom: <code>if (!ARESETn)</code> resets at once, without waiting for a clock edge.</li>
+<li><b><code>&lt;=</code> (non-blocking assignment)</b> — "schedule this new value at the end of the time step." Reads in the block see the old value; the new value appears after the edge. This is how flip-flops are written (Ch 10), and why the order of statements inside a clocked block does not turn them into sequential instructions.</li>
+<li><b>Wrap logic:</b> when <code>tick_1hz</code> is true the count goes to 0; otherwise it adds 1. So <code>clk_div</code> passes through 0 … 124,999,999, and on the edge where it reaches 124,999,999 the <i>next</i> value is 0: one tick every 125,000,000 edges = 1 s.</li>
+</ul>
+
+<div class="diagram">cycle:        0         1         2       ...   124,999,999   0         ...
+clk_div:      0         1         2       ...   124,999,999   0
+tick_1hz:     0         0         0       ...   1             0
+                                                ↑ the counters see tick=1 on this edge</div>
+
+<h3>5. The counter and heartbeat registers — lines 90–103</h3>
+<div class="snippet">    <span class="cm">// ---------------- registers ----------------</span>
+    <span class="kw">reg</span> [31:0] counter;
+    <span class="kw">reg</span> [31:0] heartbeat;
+    <span class="kw">reg</span> [31:0] base;
+    <span class="kw">reg</span>        irq_pending;    <span class="cm">// set by each 1 Hz increment; cleared by W1C to 0x08</span>
+    <span class="kw">always</span> @(<span class="kw">posedge</span> ACLK <span class="kw">or negedge</span> ARESETn) <span class="kw">begin</span>
+        <span class="kw">if</span> (!ARESETn) <span class="kw">begin</span>
+            counter   &lt;= <span class="num">32'd0</span>;
+            heartbeat &lt;= <span class="num">32'd0</span>;
+        <span class="kw">end</span> <span class="kw">else</span> <span class="kw">begin</span>
+            <span class="kw">if</span> (tick_1hz) counter &lt;= counter + <span class="num">1'b1</span>;
+            heartbeat &lt;= heartbeat + <span class="num">1'b1</span>;
+        <span class="kw">end</span>
+    <span class="kw">end</span></div>
+
+<ul>
+<li><b><code>counter</code></b> increments on <code>tick_1hz</code> — an <code>if</code> around a non-blocking assignment is a synchronous enable: "on this clock edge, if tick is 1, next counter = counter + 1; else keep."</li>
+<li><b><code>heartbeat</code></b> increments on <b>every</b> ACLK edge (no condition): a free-running clock counter. Its job is diagnostics — read at 0x0C it shows the bus clock is alive and how many cycles elapsed between two reads (it also catches a dead/stopped fabric clock when the counter stops changing).</li>
+<li><b>Two registers in one always block</b> is fine: both are updated on the same edge from registers they own. What is <i>not</i> fine is <b>one register assigned in two always blocks</b> — that is a multi-driven net, a synthesis error or a simulation race (Ch 15's Bug 1: a second, un-strobed <code>base</code> block silently won the race). <b>Single-writer rule:</b> every <code>reg</code> in this file is driven by exactly one always block. <code>base</code> and <code>irq_pending</code> are <i>declared</i> here (lines 93–94) but they are owned and reset by the write and interrupt blocks below — declaration is not ownership.</li>
+<li><b>Reset values:</b> this block resets the two counters it owns; <code>base</code> resets in the write block, <code>irq_pending</code> in the interrupt block. No flip-flop is left without a reset value.</li>
+</ul>
+
+<h3>6. The read path — lines 105–170</h3>
+<p>Two pieces: the <b>handshake combinations</b> and state (lines 105–120), the <b>state machine</b> (lines 122–163), and the output assigns (165–170). The machine is deliberately small: idle, or serving one burst.</p>
+
+<div class="snippet">    <span class="cm">// ================= READ path (burst-capable) =================</span>
+    <span class="kw">assign</span> ARREADY = !rd_busy;
+    <span class="kw">wire</span> ar_accept   = ARVALID &amp;&amp; ARREADY;
+    <span class="kw">wire</span> r_handshake = r_valid &amp;&amp; RREADY;
+
+    <span class="kw">reg</span>        rd_busy;      <span class="cm">// a burst is in progress</span>
+    <span class="kw">reg</span>        r_valid;
+    <span class="kw">reg</span>        r_last;
+    <span class="kw">reg</span> [31:0] r_data;
+    <span class="kw">reg</span> [1:0]  r_resp;
+    <span class="kw">reg</span> [7:0]  rid_r;
+    <span class="kw">reg</span> [0:0]  ruser_r;
+    <span class="kw">reg</span> [31:0] r_addr;
+    <span class="kw">reg</span> [7:0]  r_cnt;        <span class="cm">// beats remaining</span>
+    <span class="kw">reg</span>        r_issingle;   <span class="cm">// ARLEN==0 at accept</span>
+    <span class="kw">reg</span> [7:0]  arid_latch;</div>
+
+<ul>
+<li><b><code>assign ARREADY = !rd_busy;</code></b> — continuous (combinational) assignment: when the read FSM is idle, the slave says "ready"; while it is serving a burst it says "not yet."</li>
+<li><b><code>wire ar_accept = ARVALID &amp;&amp; ARREADY;</code></b> — <code>&amp;&amp;</code> is logical AND. This wire is 1 in the cycle where the AR handshake happens (VALID and READY both high at a rising edge). It is the enable for "capture this address." <code>wire</code> here means "a combinational expression with a name", not storage.</li>
+<li><b><code>wire r_handshake = r_valid &amp;&amp; RREADY;</code></b> — the same condition for the R channel: a beat is taken by the master when RVALID and RREADY are both 1.</li>
+<li><b>The read registers:</b> <code>rd_busy</code> is the FSM state bit; <code>r_valid</code>, <code>r_last</code>, <code>r_data</code>, <code>r_resp</code>, <code>rid_r</code>, <code>ruser_r</code> are the output registers that drive the R channel; <code>r_addr</code> is the current beat's byte address; <code>r_cnt</code> is how many beats are left; <code>r_issingle</code> remembers whether the original request was ARLEN=0; <code>arid_latch</code> holds the captured ARID.</li>
+</ul>
+
+<div class="snippet">    <span class="kw">always</span> @(<span class="kw">posedge</span> ACLK <span class="kw">or negedge</span> ARESETn) <span class="kw">begin</span>
+        <span class="kw">if</span> (!ARESETn) <span class="kw">begin</span>
+            rd_busy &lt;= <span class="num">1'b0</span>; r_valid &lt;= <span class="num">1'b0</span>; r_last &lt;= <span class="num">1'b0</span>; r_data &lt;= <span class="num">32'd0</span>;
+            r_resp &lt;= RESP_OKAY; rid_r &lt;= <span class="num">8'd0</span>; ruser_r &lt;= <span class="num">1'b0</span>; r_addr &lt;= <span class="num">32'd0</span>;
+            r_cnt &lt;= <span class="num">8'd0</span>; r_issingle &lt;= <span class="num">1'b1</span>; arid_latch &lt;= <span class="num">8'd0</span>;
+        <span class="kw">end</span> <span class="kw">else</span> <span class="kw">begin</span>
+            <span class="cm">// clear RVALID after a handshake</span>
+            <span class="kw">if</span> (r_handshake) r_valid &lt;= <span class="num">1'b0</span>;
+
+            <span class="cm">// accept a new read address when idle</span>
+            <span class="kw">if</span> (ar_accept) <span class="kw">begin</span>
+                r_addr    &lt;= ARADDR;
+                r_cnt     &lt;= ARLEN + <span class="num">8'd1</span>;
+                arid_latch&lt;= ARID;
+                r_issingle&lt;= (ARLEN == <span class="num">8'd0</span>);
+                rd_busy   &lt;= <span class="num">1'b1</span>;
+            <span class="kw">end</span>
+
+            <span class="cm">// present the next beat</span>
+            <span class="kw">if</span> (rd_busy &amp;&amp; !r_valid) <span class="kw">begin</span>
+                r_valid  &lt;= <span class="num">1'b1</span>;
+                r_last   &lt;= (r_cnt == <span class="num">8'd1</span>);
+                rid_r    &lt;= arid_latch;
+                ruser_r  &lt;= ARUSER;
+                <span class="kw">case</span> (r_addr[7:0])
+                    REG_COUNTER:   <span class="kw">begin</span> r_data &lt;= base + counter;   r_resp &lt;= RESP_OKAY;   <span class="kw">end</span>
+                    REG_BASE:      <span class="kw">begin</span> r_data &lt;= base;      r_resp &lt;= RESP_OKAY;   <span class="kw">end</span>
+                    REG_IRQ_STATUS: <span class="kw">begin</span> r_data &lt;= {31'd0, irq_pending}; r_resp &lt;= RESP_OKAY; <span class="kw">end</span>
+                    REG_HEARTBEAT: <span class="kw">begin</span> r_data &lt;= heartbeat; r_resp &lt;= RESP_OKAY;   <span class="kw">end</span>
+                    <span class="kw">default</span>:       <span class="kw">begin</span> r_data &lt;= <span class="num">32'd0</span>;
+                                         r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY; <span class="kw">end</span>
+                <span class="kw">endcase</span>
+                r_addr &lt;= r_addr + <span class="num">32'd4</span>;
+                <span class="kw">if</span> (r_cnt == <span class="num">8'd1</span>) <span class="kw">begin</span>
+                    rd_busy &lt;= <span class="num">1'b0</span>;
+                    r_cnt   &lt;= <span class="num">8'd0</span>;
+                <span class="kw">end</span> <span class="kw">else</span> <span class="kw">begin</span>
+                    r_cnt &lt;= r_cnt - <span class="num">8'd1</span>;
+                <span class="kw">end</span>
+            <span class="kw">end</span>
+        <span class="kw">end</span>
+    <span class="kw">end</span></div>
+
+<p>Walking the block:</p>
+<ul>
+<li><b>The reset branch</b> puts every one of the eleven registers to a known value; <code>r_issingle &lt;= 1'b1</code> is just a safe default.</li>
+<li><b><code>if (r_handshake) r_valid &lt;= 1'b0;</code></b> — a beat was taken, so retire it (RVALID low). This is the only thing that lowers RVALID; if RREADY is low, RVALID and the data stay put. <b>That is the AXI stability rule</b> (Ch 9): once VALID is asserted it cannot be withdrawn until the handshake.</li>
+<li><b><code>if (ar_accept)</code></b> — capture the transfer facts: the start address (<code>r_addr</code>), the beat count (<code>r_cnt = ARLEN + 8'd1</code> — LEN is "beats minus one"), the ID (<code>arid_latch</code>), a note of whether it was single-beat (<code>r_issingle</code>), and set <code>rd_busy</code>. (The 8-bit add means ARLEN=255 wraps to 0, but the counter treats 0 as "255 more": a 256-beat burst still emits all 256 beats.)</li>
+<li><b><code>if (rd_busy &amp;&amp; !r_valid)</code></b> — "present the next beat when a burst is in progress and the current output register is empty." The <code>!r_valid</code> guard is what stops it from overwriting a beat the master hasn't accepted yet.</li>
+<li><b><code>r_valid &lt;= 1'b1;</code></b> asserts RVALID. <b><code>r_last &lt;= (r_cnt == 8'd1);</code></b> RLAST is a combinational comparison latched into a register: true only on the final beat. <b><code>rid_r &lt;= arid_latch;</code></b> echoes the captured ARID on every beat (AXI: RID must match the ARID of the request).</li>
+<li><b><code>case (r_addr[7:0])</code></b> — the register mux. The low 8 bits select the word; a <code>case</code> is a combinational multiplexer (equality on the selector); the arms set <code>r_data</code> and <code>r_resp</code> together:
+  <ul>
+  <li><code>REG_COUNTER</code>: <code>base + counter</code> — the adder is described here, not stored: the sum is computed when the read is prepared, from the register values at that clock edge.</li>
+  <li><code>REG_BASE</code>, <code>REG_HEARTBEAT</code>: the register's value.</li>
+  <li><code>REG_IRQ_STATUS</code>: <code>{31'd0, irq_pending}</code> — curly braces are concatenation: thirty-one zero bits and the one-bit flag, i.e. the flag in bit 0 and zeros above.</li>
+  <li><code>default</code>: data 0, and <code>r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY</code> — the ternary operator (a mux in an expression). An unmapped <i>single-beat</i> read reports SLVERR (the golden rule). An unmapped beat inside a <i>burst</i> answers OKAY/0 deliberately: a 64-bit master read is split into 2 beats at this 32-bit slave (Ch 9), and the second beat's address can fall outside the register map — erroring there would make an ordinary read fault.</li>
+  </ul></li>
+<li><b><code>r_addr &lt;= r_addr + 32'd4;</code></b> — the INCR burst rule: every beat is 4 bytes along (32-bit data path). <b><code>if (r_cnt == 8'd1)</code></b> — this was the last beat, so <code>rd_busy &lt;= 1'b0</code> and the count clears; otherwise decrement the count for the next beat.</li>
+</ul>
+
+<div class="fact"><b>The non-blocking subtlety in action.</b> In the cycle where <code>r_handshake</code> is true, <code>r_valid</code> is still 1 for the <code>rd_busy &amp;&amp; !r_valid</code> test below it (the <code>&lt;=</code> takes effect at the end of the edge). So the next beat is produced on the <i>following</i> cycle — one bubble between beats, which is fine here because the bus (the interconnect) can wait via RREADY. Using <code>=</code> here instead would let the two statements interact in an order-dependent way — the classic blocking/non-blocking bug.</div>
+
+<div class="snippet">    <span class="kw">assign</span> RID    = rid_r;
+    <span class="kw">assign</span> RDATA  = r_data;
+    <span class="kw">assign</span> RRESP  = r_resp;
+    <span class="kw">assign</span> RLAST  = r_last;
+    <span class="kw">assign</span> RVALID = r_valid;
+    <span class="kw">assign</span> RUSER  = ruser_r;</div>
+<p>Six wires from the output registers to the port wires. The ports are declared <code>output wire</code>, so the module drives them with <code>assign</code> from the internal <code>reg</code>s. (If a port were declared <code>output reg</code>, the always block would assign it directly; this style separates "state register" from "pin" and makes the reset visible in one place.)</p>
+
+<h3>7. The write path — lines 172–228</h3>
+<div class="snippet">    <span class="cm">// ================= WRITE path (burst-capable) =================</span>
+    <span class="kw">assign</span> AWREADY = !wr_busy;
+    <span class="kw">assign</span> WREADY  = wr_busy;
+    <span class="kw">wire</span> aw_accept = AWVALID &amp;&amp; AWREADY;
+    <span class="kw">wire</span> w_accept  = WVALID  &amp;&amp; WREADY;
+
+    <span class="kw">reg</span>        wr_busy;      <span class="cm">// AW accepted, collecting W beats</span>
+    <span class="kw">reg</span> [31:0] w_addr;       <span class="cm">// current beat address</span>
+    <span class="kw">reg</span> [7:0]  wid_latch;
+    <span class="kw">reg</span>        w_start_ok;   <span class="cm">// start address is a known register</span>
+    <span class="kw">reg</span>        b_valid;
+    <span class="kw">reg</span> [1:0]  b_resp;
+    <span class="kw">reg</span> [7:0]  bid_r;
+    <span class="kw">reg</span> [0:0]  buser_r;</div>
+
+<ul>
+<li><b><code>AWREADY = !wr_busy</code></b> — accept a write address only when no write is in flight. <b><code>WREADY = wr_busy</code></b> — accept data beats only <i>after</i> the address has been accepted. That is a policy choice: AXI allows the W channel to arrive before the AW address; this slave waits for the address first (which is the order the interconnect uses). See "limits" below.</li>
+<li><b><code>aw_accept</code>, <code>w_accept</code></b> — the handshake conditions for the AW and W channels (same <code>VALID &amp;&amp; READY</code> pattern as the read path).</li>
+<li><b>The registers:</b> <code>wr_busy</code> FSM state; <code>w_addr</code> current beat address; <code>wid_latch</code> captured AWID; <code>w_start_ok</code> whether the start address maps to a known register; and the B-channel output registers <code>b_valid</code>, <code>b_resp</code>, <code>bid_r</code>, <code>buser_r</code>.</li>
+</ul>
+
+<div class="snippet">    <span class="kw">always</span> @(<span class="kw">posedge</span> ACLK <span class="kw">or negedge</span> ARESETn) <span class="kw">begin</span>
+        <span class="kw">if</span> (!ARESETn) <span class="kw">begin</span>
+            wr_busy &lt;= <span class="num">1'b0</span>; w_addr &lt;= <span class="num">32'd0</span>; wid_latch &lt;= <span class="num">8'd0</span>; base &lt;= <span class="num">32'd0</span>;
+            w_start_ok &lt;= <span class="num">1'b1</span>;
+            b_valid &lt;= <span class="num">1'b0</span>; b_resp &lt;= RESP_OKAY; bid_r &lt;= <span class="num">8'd0</span>; buser_r &lt;= <span class="num">1'b0</span>;
+        <span class="kw">end</span> <span class="kw">else</span> <span class="kw">begin</span>
+            b_valid &lt;= <span class="num">1'b0</span>;   <span class="cm">// single-cycle B</span>
+
+            <span class="kw">if</span> (aw_accept) <span class="kw">begin</span>
+                w_addr     &lt;= AWADDR;
+                wid_latch  &lt;= AWID;
+                w_start_ok &lt;= (AWADDR[7:0] == REG_COUNTER)    ||
+                              (AWADDR[7:0] == REG_BASE)       ||
+                              (AWADDR[7:0] == REG_IRQ_STATUS) ||
+                              (AWADDR[7:0] == REG_HEARTBEAT);
+                wr_busy    &lt;= <span class="num">1'b1</span>;
+            <span class="kw">end</span>
+
+            <span class="kw">if</span> (w_accept) <span class="kw">begin</span>
+                <span class="cm">// apply this W beat to the addressed register (base is RW)</span>
+                <span class="kw">if</span> (w_addr[7:0] == REG_BASE) <span class="kw">begin</span>
+                    <span class="kw">if</span> (WSTRB[0]) base[7:0]   &lt;= WDATA[7:0];
+                    <span class="kw">if</span> (WSTRB[1]) base[15:8]  &lt;= WDATA[15:8];
+                    <span class="kw">if</span> (WSTRB[2]) base[23:16] &lt;= WDATA[23:16];
+                    <span class="kw">if</span> (WSTRB[3]) base[31:24] &lt;= WDATA[31:24];
+                <span class="kw">end</span>
+                w_addr &lt;= w_addr + <span class="num">32'd4</span>;
+                <span class="kw">if</span> (WLAST) <span class="kw">begin</span>
+                    wr_busy &lt;= <span class="num">1'b0</span>;
+                    b_valid &lt;= <span class="num">1'b1</span>;
+                    bid_r   &lt;= wid_latch;
+                    buser_r &lt;= AWUSER;
+                    b_resp  &lt;= w_start_ok ? RESP_OKAY : RESP_SLVERR;
+                <span class="kw">end</span>
+            <span class="kw">end</span>
+        <span class="kw">end</span>
+    <span class="kw">end</span></div>
+
+<ul>
+<li><b>Reset:</b> note <code>base &lt;= 32'd0</code> is in <i>this</i> block's reset — this block owns <code>base</code> (the single-writer rule); the declaration at line 93 does not assign it.</li>
+<li><b><code>b_valid &lt;= 1'b0;</code> at the top of the active branch</b> — a default value: BVALID is low unless this cycle's logic sets it. So <code>b_valid</code> is a one-cycle pulse when a write completes; the B channel is <i>not</i> held until BREADY (see "limits").</li>
+<li><b><code>if (aw_accept)</code></b> — latch the beat address (<code>w_addr</code>), the write ID (<code>wid_latch</code>), and pre-compute <code>w_start_ok</code>: a logical OR (<code>||</code>) of four equality tests on the low byte of AWADDR. That word will become BRESP at the end. Then set <code>wr_busy</code> so the W beats can now flow.</li>
+<li><b><code>if (w_accept)</code></b> — each accepted write data beat:
+  <ul>
+  <li><b><code>if (w_addr[7:0] == REG_BASE)</code></b> — only the BASE register is writable in this block. Then four guarded assignments, one per byte lane: <b><code>if (WSTRB[0]) base[7:0] &lt;= WDATA[7:0];</code></b> etc. Read that as: "if the master says byte 0 is valid, copy byte 0; if not, leave it alone." <code>base[7:0]</code> is a bit (part) select of the register — bits 7:0 are the low byte. Partial writes are the point: writing <code>0x11223344</code> with <code>WSTRB=0011</code> writes only bytes 0–1, leaving bytes 2–3 untouched. This is what the byte-strobe test in Ch 15 checks (and where the byte-order expectation bug was found).</li>
+  <li><b><code>w_addr &lt;= w_addr + 32'd4;</code></b> — advance the beat address: INCR burst, 4 bytes per beat (same as the read path).</li>
+  <li><b><code>if (WLAST)</code></b> — the master marks the final beat. Then: clear <code>wr_busy</code>; raise <code>b_valid</code>; echo the ID (<code>bid_r &lt;= wid_latch</code>); pass <code>buser_r &lt;= AWUSER</code>; and set the response from the precomputed <code>w_start_ok</code> with a ternary: OKAY if the burst's <i>starting</i> address mapped, else SLVERR.</li>
+  </ul></li>
+<li><b>Response granularity:</b> one B response for the whole write burst, after the last beat — the "mirror image" of the read path's RLAST rule (Ch 9). Note the write response is decided by the start address (<code>w_start_ok</code>), so a burst whose start is a valid register gets OKAY.</li>
+<li><b>IRQ_STATUS is not handled here.</b> A write to 0x08 is recognised in the interrupt block (next section) using the same <code>w_accept</code>/<code>w_addr</code> signals — <i>reading</i> a signal from several always blocks is fine (a fan-out); <i>assigning</i> <code>irq_pending</code> in two blocks would not be. The write block deliberately leaves <code>irq_pending</code> alone.</li>
+</ul>
+
+<div class="snippet">    <span class="kw">assign</span> BID    = bid_r;
+    <span class="kw">assign</span> BRESP  = b_resp;
+    <span class="kw">assign</span> BVALID = b_valid;
+    <span class="kw">assign</span> BUSER  = buser_r;</div>
+<p>The B-channel outputs: same pattern as the R channel — internal registers driven out with <code>assign</code>.</p>
+
+<h3>8. The interrupt flag — lines 230–247</h3>
+<div class="snippet">    <span class="cm">// ================= Interrupt (level, held until serviced) =================</span>
+    <span class="cm">// MSS TRM: an H2F interrupt source must remain asserted until it is serviced, so</span>
+    <span class="cm">// IRQ is a level, not a pulse. irq_pending is set by each 1 Hz increment and</span>
+    <span class="cm">// cleared by a write-1-to-clear to REG_IRQ_STATUS. The set dominates a concurrent</span>
+    <span class="cm">// clear so no increment is lost. The PLIC + the driver's request_irq() provide the</span>
+    <span class="cm">// enable, so no counter-side enable mask is needed; IRQ is simply the pending level.</span>
+    <span class="kw">wire</span> irq_status_w1c = w_accept &amp;&amp; (w_addr[7:0] == REG_IRQ_STATUS) &amp;&amp; WSTRB[0] &amp;&amp; WDATA[0];
+
+    <span class="kw">always</span> @(<span class="kw">posedge</span> ACLK <span class="kw">or negedge</span> ARESETn) <span class="kw">begin</span>
+        <span class="kw">if</span> (!ARESETn) <span class="kw">begin</span>
+            irq_pending &lt;= <span class="num">1'b0</span>;
+        <span class="kw">end</span> <span class="kw">else</span> <span class="kw">begin</span>
+            <span class="kw">if</span> (tick_1hz)            irq_pending &lt;= <span class="num">1'b1</span>;
+            <span class="kw">else if</span> (irq_status_w1c) irq_pending &lt;= <span class="num">1'b0</span>;
+        <span class="kw">end</span>
+    <span class="kw">end</span>
+
+    <span class="kw">assign</span> IRQ = irq_pending;</div>
+
+<ul>
+<li><b><code>irq_status_w1c</code></b> — a four-term AND (<code>&amp;&amp;</code>): the write data handshake is happening, the beat's address is 0x08, byte 0 is enabled, and bit 0 of the data is 1. That is what "write 1 to clear" means at the wire level: nothing else clears the flag (no auto-clear on read).</li>
+<li><b>The always block</b> has an <code>if / else if</code> priority chain: <code>tick_1hz</code> first, then the clear. So if a tick and a W1C land on the same clock edge, <b>the set wins</b> — the pending flag stays 1 and the new increment is not lost. That is the "set dominates clear" rule from the comment; it is why the clear is an <code>else if</code>, not a separate <code>if</code> that could override the tick.</li>
+<li><b><code>assign IRQ = irq_pending;</code></b> — the output is a <b>level</b>, not a pulse: it stays high until software clears the flag. The MSS interrupt input is level-sensitive and must remain asserted until serviced (Ch 16). The PLIC enable and the driver's <code>request_irq()</code> are where the interrupt is masked/delivered — the peripheral itself has no mask bit. The whole delivery path is <a href="ch16-interrupts.html">Chapter 16</a>.</li>
+</ul>
+
+<h3>9. Simulation-only block and end — lines 249–261</h3>
+<div class="snippet">    <span class="cm">// ================= sim dump =================</span>
+    <span class="cm">// synthesis translate_off</span>
+    <span class="kw">initial</span> <span class="kw">begin</span>
+        <span class="kw">if</span> ($test$plusargs(<span class="str">"dump"</span>)) <span class="kw">begin</span>
+            $dumpfile(<span class="str">"counter_axi_slave.vcd"</span>);
+            $dumpvars(<span class="num">0</span>, counter_axi_slave);
+        <span class="kw">end</span>
+    <span class="kw">end</span>
+    <span class="cm">// synthesis translate_on</span>
+
+<span class="kw">endmodule</span>
+
+<span class="kw">`default_nettype wire</span></div>
+
+<ul>
+<li><b><code>// synthesis translate_off</code> … <code>translate_on</code></b> — simulator directives hidden in comments that tell the synthesis tool to ignore everything between. The block is <b>simulation-only</b>: on an FPGA an <code>initial</code> block does not run (configuration sets flip-flop values), but in a simulator it sets up a waveform dump. Without this guard, synthesis would complain about <code>$dumpfile</code>/<code>$dumpvars</code>.</li>
+<li><b><code>initial</code></b> — runs once at time 0 in simulation. <b><code>$test$plusargs("dump")</code></b> checks whether the simulator was invoked with <code>+dump</code>; <code>$dumpfile</code> names the output; <code>$dumpvars(0, counter_axi_slave)</code> dumps every signal in the module (depth 0 = all).</li>
+<li><b><code>endmodule</code></b> closes the module. <b><code>`default_nettype wire</code></b> restores the compiler default so the directive at line 15 does not leak into files compiled afterwards (directives persist across the compilation unit).</li>
+</ul>
+
+<h2>What the design deliberately leaves out</h2>
+<p>Reading a working peripheral includes reading its assumptions. These are the places where the 261 lines are simpler than a textbook AXI4 slave — each is a deliberate choice, fine for this platform, worth knowing if you reuse the code:</p>
+<ul>
+<li><b>BVALID is a one-cycle pulse; BREADY is assumed high.</b> The <code>b_valid &lt;= 1'b0;</code> default plus a single set on WLAST means BVALID falls the next cycle whatever BREADY does. A general AXI slave would hold BVALID until the BREADY handshake. On the FIC0 path the interconnect accepts the response immediately.</li>
+<li><b>W data is only accepted after the write address</b> (<code>WREADY = wr_busy</code>). AXI allows the master to present W before AW; this slave does not accept that order. The interconnect presents AW first.</li>
+<li><b>Fixed 32-bit, word-addressed INCR bursts.</b> <code>AWSIZE</code>/<code>AWBURST</code> are ignored; every beat steps the address by 4. A FIXED or WRAP burst, or a narrow transfer, would not behave.</li>
+<li><b>Only the low byte of the address is decoded</b> (<code>x_addr[7:0]</code>). The crossbar has already decoded the full 32-bit address into this slave's aperture (Ch 5); the peripheral needs only the offset.</li>
+<li><b>Single outstanding read and single outstanding write</b>, IDs echoed but no reordering. No exclusive access (no EXOKAY path).</li>
+<li><b>Unmapped burst filler beats answer OKAY/0 instead of SLVERR</b> — deliberate, because the 64→32-bit width splitter of the interconnect can generate a beat at an address outside the register map as part of a perfectly ordinary read (Ch 9).</li>
+<li><b>No interrupt mask in the peripheral</b> — masking is a PLIC/driver matter (Ch 16).</li>
+</ul>
+
+<h2>What the code is shaped by — the three bugs it encodes</h2>
+<ol>
+<li><b>The burst hang.</b> An earlier revision accepted only <code>ARLEN==0</code> / <code>AWLEN==0</code>. The interconnect splits a 64-bit CPU access into a 2-beat burst for this 32-bit slave, so that RTL answered ARREADY and then never produced RVALID/BVALID — the bus hung until power cycle. The fix is the <code>r_cnt</code>/<code>WLAST</code> handling in the two state machines above (the header comment calls it the ROOT-CAUSE FIX). See <a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>.</li>
+<li><b>The multi-driven register.</b> <code>base</code> once had a second always block (an unstrobed write) that silently raced the strobed one; the byte-strobe test caught it. The rule now is the single-writer rule — every <code>reg</code> is assigned by exactly one always block in this file (Ch 15, Bug 1).</li>
+<li><b>The SLVERR code.</b> An earlier draft used <code>2'b01</code> for SLVERR, which is actually EXOKAY. The constant is <code>2'b10</code> now and the comment next to it exists to stop the mistake being repeated (line 78).</li>
+</ol>
+
+<h2>The Verilog ideas, collected</h2>
+<table>
+<tr><th>Idea</th><th>Where in the file</th><th>What it means</th></tr>
+<tr><td><code>module</code> / ports</td><td>17–71</td><td>A circuit's named interface: <code>input</code>/<code>output</code>, width <code>[msb:lsb]</code>, name</td></tr>
+<tr><td><code>wire</code> vs <code>reg</code></td><td>82–83, 91–94, 106–120</td><td>net (combinational, no storage) vs storage element updated on a clock edge</td></tr>
+<tr><td><code>assign</code></td><td>106, 108, 165–170, 225–228</td><td>continuous (combinational) assignment — a named wire</td></tr>
+<tr><td><code>always @(posedge CLK or negedge RSTn)</code></td><td>84, 95, 122, 187, 238</td><td>clocked process with asynchronous active-low reset</td></tr>
+<tr><td><code>&lt;=</code> non-blocking</td><td>every clocked block</td><td>schedule the value at the end of the time step; reads see the old value; the flip-flop idiom</td></tr>
+<tr><td><code>if / else if</code></td><td>85–87, 240–244</td><td>a priority mux; in the interrupt block this gives "set dominates clear"</td></tr>
+<tr><td><code>localparam</code>, sized literals</td><td>73–81</td><td>elaboration-time constants: <code>8'h00</code>, <code>2'b10</code>, <code>27'd125_000_000</code></td></tr>
+<tr><td><code>case</code></td><td>146–153</td><td>combinational multiplexer over the register address</td></tr>
+<tr><td><code>{a, b}</code>, <code>x[7:0]</code></td><td>149, 189–192</td><td>concatenation; bit/part select (byte lane)</td></tr>
+<tr><td><code>?:</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>!</code></td><td>152, 161–164, 236</td><td>the combinational expression operators</td></tr>
+<tr><td><code>`default_nettype</code>, <code>translate_off</code></td><td>15, 250–257, 261</td><td>compiler directives: stop implicit 1-bit nets; keep a block out of synthesis</td></tr>
+</table>
+
+<h2>How it is verified</h2>
+<p>The RTL is exercised by two testbenches before any bitstream exists (details, commands and the bug stories are in <a href="ch15-testing.html">Chapter 15</a>): <code>counter_axi_slave_tb.v</code> — eight single-beat tests (reset, base write/read, counter write ignored, SLVERR on 0x10, IRQ_STATUS W1C, ID echo + RLAST, byte strobes, counter stability) with 15 checks — and <code>counter_axi_slave_burst_tb.v</code> — four burst tests (1, 2, 3, 3b). The burst testbench exists because the single-beat suite passed while the real hardware hung: the transaction shape it never sent was exactly the one the interconnect sends (Ch 15).</p>
+
+<p>To run them yourself, from the repo root:</p>
+<pre><code>iverilog -o counter_sim script_support/hdl/counter_axi_slave.v script_support/hdl/counter_axi_slave_tb.v &amp;&amp; vvp counter_sim</code></pre>
+<p>Read the testbench's <code>axi_read</code>/<code>axi_write</code> tasks next to the RTL: they are the "master" side of every signal in the port list, and seeing both sides makes the handshake concrete.</p>
+
+<h2>What to learn next</h2>
+<p>You now have the peripheral itself. Next: how this file is wrapped as a SmartDesign component and wired to the FIC0 bus (<a href="ch14-component-wrap.html">Chapter 14</a> and <a href="ch13-ip-reality-platform-bus.html">Chapter 13</a>), the build pipeline (<a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a>), the testbench in detail (<a href="ch15-testing.html">Chapter 15</a>), and the interrupt path that <code>IRQ</code> feeds (<a href="ch16-interrupts.html">Chapter 16</a>). The line-by-line GitHub links for this file are in <a href="ch17-cookbook.html">Chapter 17 — The Cookbook</a>.</p>
+
+<div class="nav">
+<a href="ch10-software-to-verilog.html">← Chapter 10</a>
+<a class="home" href="index.html">⌂ Home</a>
+
+<a href="ch12-smartdesign-to-bitstream.html">Chapter 12: From SmartDesign to Bitstream →</a>
+</div>
+<footer><a class="top" href="index.html">↑ Back to index</a></footer>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

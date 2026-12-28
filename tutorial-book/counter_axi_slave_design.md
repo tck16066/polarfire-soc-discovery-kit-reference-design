@@ -40,4 +40,4 @@
 - `counter_axi_slave_tb.v`: 8 single-beat tests, 15 checks, all pass.
 - `counter_axi_slave_burst_tb.v`: 4 burst tests, all pass.
 - Libero build: `BUILD_EXIT=0`; bitbake driver/overlay build succeeded.
-- The board has **not** been flashed with the IRQ design; IRQ delivery, `poll()`/`epoll`, and W1C behavior remain unverified on hardware.
+- The board **has been flashed** with the IRQ design; IRQ delivery (PLIC IRQ 119) and the W1C clear are verified on hardware (`/proc/interrupts` counts `SiFive PLIC 119 Edge tkemp-counter` at ~1 Hz; the userspace `poll()` loop `/usr/bin/counter-poll-loop` wakes once per second). `epoll` shares the driver `.poll` path but was not tested separately.

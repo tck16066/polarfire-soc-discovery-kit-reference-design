@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate tutorial-book/ch16-cookbook.html from the committed design files.
+"""Regenerate tutorial-book/ch17-cookbook.html from the committed design files.
 
 The cookbook explains every line against exact line numbers, so it must be
 generated from the files, never hand-copied: line numbers shift the moment
@@ -8,12 +8,12 @@ anything is inserted, and a hand-edited page silently lies.
 Usage (from anywhere):
     python3 tutorial-book/tools/gen_cookbook.py
     python3 tutorial-book/tools/gen_cookbook.py --sha <code-commit> \
-        --out ~/Desktop/fpga_book/ch16-cookbook.html
+        --out ~/Desktop/fpga_book/ch17-cookbook.html
 
 --sha  commit containing the code described (default below). Update it when the
        design changes. Do NOT pin the book-sync commit: it does not change code
        line numbers and only invites confusion about which tree is described.
---out  output path; defaults to tutorial-book/ch16-cookbook.html in this repo.
+--out  output path; defaults to tutorial-book/ch17-cookbook.html in this repo.
        Use the Mac path to sync the local copy.
 
 The explanations live in the note dicts below. When the RTL/Tcl changes, update
@@ -40,7 +40,7 @@ FILES = {
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--sha', default=DEFAULT_SHA)
-ap.add_argument('--out', default=str(REPO / 'tutorial-book' / 'ch16-cookbook.html'))
+ap.add_argument('--out', default=str(REPO / 'tutorial-book' / 'ch17-cookbook.html'))
 args = ap.parse_args()
 SHA = args.sha
 OUT = args.out
@@ -184,7 +184,7 @@ n(3,'The root-cause note: the bug this file fixes. The MSS master is 64-bit; the
 n(9,'Register map summary: COUNTER at 0x00, BASE at 0x04, IRQ_STATUS at 0x08 (write-1-to-clear), HEARTBEAT at 0x0C.')
 n(12,'Protocol scope: any LEN accepted, each beat\'s address honoured, RLAST/BVALID on the final beat. Unmapped <i>single-beat</i> reads get SLVERR; filler beats inside a longer burst get OKAY/0.')
 n(15,'<code>`default_nettype none</code>: any undeclared identifier becomes a compile error instead of an implicit 1-bit wire. This is the single most valuable line in the file for a Verilog beginner; restore the default at line 261.')
-n(17,'Module declaration — the port list is the contract that Chapter 13 wraps into a SmartDesign component.')
+n(17,'Module declaration — the port list is the contract that Chapter 14 wraps into a SmartDesign component.')
 n(73,'Offset of COUNTER. Only the low byte matters: the crossbar already selected this slave by the upper bits.')
 n(74,'Offset of BASE. Writable; a write <b>adds</b> to the current value (stage 2).')
 n(76,'Offset of HEARTBEAT: free-running at the bus clock. Not in the original spec — added because "counter reads 0" is ambiguous while "heartbeat frozen" is not.')
@@ -200,7 +200,7 @@ n(87,'Otherwise count up by one.')
 n(91,'COUNTER: 32 bits, read-only to software, incremented by the tick.')
 n(92,'HEARTBEAT: increments every clock; any two reads differ.')
 n(93,'BASE: read/write. Its reset and its writes live in the write block (lines 189/207) — still exactly one always block drives it, which is what matters.')
-n(95,'One block owns <code>counter</code> and <code>heartbeat</code>. Splitting a register across two always blocks is how you get a multi-driven net (Chapter 14, bug 1).')
+n(95,'One block owns <code>counter</code> and <code>heartbeat</code>. Splitting a register across two always blocks is how you get a multi-driven net (Chapter 15, bug 1).')
 n(96,'Reset branch.')
 n(97,'Both registers clear on reset.')
 n(98,'')
@@ -507,7 +507,7 @@ A = P.append
 
 A('''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 16 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 17 — The Cookbook — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css"><link rel="stylesheet" href="viewer.css">
 <style>
 table.lines{width:100%;border-collapse:collapse;font-size:.82rem;margin:.6rem 0 1.4rem}
@@ -524,7 +524,7 @@ table.sig td.n{width:3.2rem;text-align:right;color:var(--muted);font-family:ui-m
 .step .goal{color:var(--muted);font-size:.92rem}
 .check{border:1px solid var(--border);border-left:4px solid var(--ok);background:var(--okbg);border-radius:6px;padding:.6rem .9rem;margin:.8rem 0;font-size:.9rem}
 </style></head><body><div class="wrap">
-<h1>Chapter 16 — The Cookbook: one peripheral, every line</h1>
+<h1>Chapter 17 — The Cookbook: one peripheral, every line</h1>
 <p class="sub">A living recipe. Every line this project adds, in the order you would write it, with what it does, why it is needed, and how it works. Line numbers are pinned to commit <code>ac33d0b</code> on branch <code>counter-peripheral</code>.</p>
 
 <div class="fact"><b>This chapter is maintained, not finished.</b> When the design changes, update the affected listing and add a dated entry to the <a href="#changelog">change log</a> at the bottom. Newcomers should be able to build and extend the peripheral from this page alone.</div>
@@ -622,7 +622,7 @@ That error means the interconnect is exposing fewer ports than you are connectin
 # ---------------- Step 5 address ----------------
 A(f'''<div class="step"><h2 id="step-address">Step 5 — Give the port an address: <code>FIC0_INITIATOR.tcl</code></h2>
 <p class="goal">Goal: make the crossbar decode 0x60020000 (counter) and 0x60030000 (debug) and physically expose those ports.</p></div>
-<p>Excerpt from <a href="{gh('script_support/components/FIC0_INITIATOR.tcl',1133,1177)}">FIC0_INITIATOR.tcl lines 1133–1177</a>. This file is 1,461 lines of generated parameters; these are the only lines this project touches. The map is <b>identity</b>: the numbers here are the same numbers Linux uses (Chapter 11).</p>''')
+<p>Excerpt from <a href="{gh('script_support/components/FIC0_INITIATOR.tcl',1133,1177)}">FIC0_INITIATOR.tcl lines 1133–1177</a>. This file is 1,461 lines of generated parameters; these are the only lines this project touches. The map is <b>identity</b>: the numbers here are the same numbers Linux uses (Chapter 12).</p>''')
 A(table('FIC0_INITIATOR.tcl',1133,1177,FI))
 A('''<div class="check"><b>Check:</b> in the generated project, the interconnect has <code>AXI4mslave2</code> and <code>AXI4mslave3</code> pins
 (<code>grep -c AXI4mslave3</code> on the generated <code>FIC0_INITIATOR.v</code>). Configured address ranges alone do not create pins.</div>''')
@@ -718,7 +718,7 @@ A(f'''<h2 id="maintenance">Maintenance map — if you change X, also touch Y</h2
 </table>
 
 <div class="nav">
-<a href="ch14-testing.html">← Chapter 14</a>
+<a href="ch15-testing.html">← Chapter 15</a>
 <a class="home" href="index.html">⌂ Home</a>
 <a href="lessons.html">Field Notes →</a>
 </div>
