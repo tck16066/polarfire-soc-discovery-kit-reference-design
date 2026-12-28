@@ -11,6 +11,9 @@ a{color:var(--accent)}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code);padding:.1rem .35rem;border-radius:4px}
 pre{background:var(--code);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;font-size:.85rem;line-height:1.45}
 pre code{background:none;padding:0}
+/* Dark syntax-coloured code blocks are div.snippet (styled per page); without this
+   the browser collapses newlines/indentation into one flowed paragraph. */
+.snippet{white-space:pre}
 table{border-collapse:collapse;width:100%;margin:.8rem 0;font-size:.9rem}
 th,td{border:1px solid var(--border);padding:.4rem .6rem;text-align:left}
 th{background:var(--accent2);color:var(--accent)}
