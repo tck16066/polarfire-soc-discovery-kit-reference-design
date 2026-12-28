@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 15 — Testing: What, Why, How — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 14 — Testing: What, Why, How — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -20,7 +20,7 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 15 — Testing: What, Why, How</h1>
+<h1>Chapter 14 — Testing: What, Why, How</h1>
 <p class="sub">Why we simulate before hardware, what our testbench actually checks, and the two real bugs it caught.</p>
 
 <h2>Why test at all?</h2>
@@ -137,7 +137,7 @@ yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"<
 <div class="hyp"><b>Caution:</b> when a test fails, suspect the test before the design. A failing assertion means "my expectation and the DUT disagree" — not "the DUT is wrong." Verify which one is correct by reasoning about the protocol, not by assuming. Here, the DUT's byte-strobe logic was correct and my mental model of little-endian byte lanes was inverted.</div>
 
 <h2 id="blind-spot">The most important testing lesson: the testbench shared the design's blind spot</h2>
-<p>Before the burst fix, the RTL answered only single-beat reads (<code>LEN==0</code>). It passed <b>all seven</b> of the original tests. We then flashed it, read <code>0x60020000</code> from Linux — and <b>the CPU hung</b>, because the interconnect delivers an ordinary 32-bit read as a two-beat burst (<a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>).</p>
+<p>Before the burst fix, the RTL answered only single-beat reads (<code>LEN==0</code>). It passed <b>all seven</b> of the original tests. We then flashed it, read <code>0x60020000</code> from Linux — and <b>the CPU hung</b>, because the interconnect delivers an ordinary 32-bit read as a two-beat burst (<a href="ch08-axi-slave-protocol.html#bursts">Ch 8</a>).</p>
 
 <div class="hyp" style="border-left-color:#a33"><b>Why the tests didn't catch it:</b> the testbench's <code>axi_read</code> task drove <b>single-beat transactions</b> — it encoded the same assumption as the RTL ("a register read is one beat"). A test suite can only catch bugs in behaviours it exercises. When the design and the test come from the same mental model, that model's errors are invisible to both. This is the hardware analogue of mocking a library based on your own misunderstanding of it: the mock and the code agree, and reality doesn't.</div>
 
@@ -166,7 +166,7 @@ yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"<
         │  iverilog lint │   ← syntax, widths, nettypes
         └─────────────┘</div>
 
-<p>As of Dec 13 <b>every layer has been exercised</b>: the Libero build closes timing, and the board + <code>devmem2</code> confirmed the counter increments once per second. The driver is now written and verified on the board (<a href="ch07-linux-side.html#the-driver">Ch 7</a>; <a href="ch17-cookbook.html#step-driver">Ch 17, Step 14</a>). Note that the layer where the burst bug escaped — interconnect adaptation — is precisely the one the testbench cannot reach: <b>the top layer is where integration assumptions get tested, and they are the ones most likely to be wrong.</b></p>
+<p>As of Dec 13 <b>every layer has been exercised</b>: the Libero build closes timing, and the board + <code>devmem2</code> confirmed the counter increments once per second. The driver is now written and verified on the board (<a href="ch07-linux-side.html#the-driver">Ch 7</a>; <a href="ch16-cookbook.html#step-driver">Ch 16, Step 14</a>). Note that the layer where the burst bug escaped — interconnect adaptation — is precisely the one the testbench cannot reach: <b>the top layer is where integration assumptions get tested, and they are the ones most likely to be wrong.</b></p>
 
 <h2>Commands cheat-sheet</h2>
 <table>
@@ -180,7 +180,7 @@ yosys -p "read_verilog counter_axi_slave.v; synth -top counter_axi_slave; stat"<
 <p>All commands run on the <a href="glossary.html#xeon">Xeon</a> (<code>tckemp@192.168.1.152</code>) in the repo checkout <code>~/fpga/src/polarfire-soc-discovery-kit-reference-design/</code>.</p>
 
 <div class="nav">
-<a href="ch14-component-wrap.html">← Chapter 14</a>
+<a href="ch13-component-wrap.html">← Chapter 13</a>
 <a href="index.html">Index →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 13 — IP Reality & Platform Bus — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 12 — IP Reality & Platform Bus — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -18,7 +18,7 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 13 — IP Reality & Platform Bus</h1>
+<h1>Chapter 12 — IP Reality & Platform Bus</h1>
 <p class="sub">What Microchip's IP catalog actually contains (and doesn't), and how Linux enumerates a device before any driver exists. The two facts that shape the entire build plan.</p>
 
 <h2>The IP catalog reality check</h2>
@@ -168,7 +168,7 @@ MODULE_LICENSE("GPL");</code></pre>
 <tr><td>12-31</td><td>0x90000000+</td><td>0x93ffffff</td><td>3 MiB each</td><td>64</td><td>All spare (20 slots)</td></tr>
 </table>
 
-<div class="fact"><b>Slave2 is the counter's home:</b> <code>0x60020000&ndash;0x60020470</code> (~1 KiB), 32-bit data width. The address range was already configured in <code>FIC0_INITIATOR.tcl</code> (<code>SLAVE2_START_ADDR</code>/<code>END_ADDR</code>); integration reused it and only raised <code>NUM_SLAVES</code>. Note the protocol: this is a <b>full AXI4</b> port, not Lite, and the counter must answer bursts (Ch 9).</div>
+<div class="fact"><b>Slave2 is the counter's home:</b> <code>0x60020000&ndash;0x60020470</code> (~1 KiB), 32-bit data width. The address range was already configured in <code>FIC0_INITIATOR.tcl</code> (<code>SLAVE2_START_ADDR</code>/<code>END_ADDR</code>); integration reused it and only raised <code>NUM_SLAVES</code>. Note the protocol: this is a <b>full AXI4</b> port, not Lite, and the counter must answer bursts (Ch 8).</div>
 
 <h3>Device tree node for the counter</h3>
 <p>Under <code>fabric-bus@40000000</code> (the FIC0 fabric bus, verified Dec 5):</p>
@@ -181,7 +181,7 @@ counter@60020000 {
     status = "okay";
 };</code></pre>
 
-<div class="hyp"><b>Do not claim 4 KiB when the hardware decodes ~1 KiB.</b> The crossbar decodes only <code>0x60020000&ndash;0x60020470</code>; an access past the end has no slave and <b>hangs the CPU</b> (Ch 9). Over-claiming in <code>reg</code> licenses the driver to do exactly that. <code>reg</code> must mirror <code>SLAVE2_*_ADDR</code>.</div>
+<div class="hyp"><b>Do not claim 4 KiB when the hardware decodes ~1 KiB.</b> The crossbar decodes only <code>0x60020000&ndash;0x60020470</code>; an access past the end has no slave and <b>hangs the CPU</b> (Ch 8). Over-claiming in <code>reg</code> licenses the driver to do exactly that. <code>reg</code> must mirror <code>SLAVE2_*_ADDR</code>.</div>
 
 <h2>The complete chain — verified</h2>
 <div class="diagram">Verilog (counter.v)              SmartDesign                    Linux
@@ -203,9 +203,9 @@ CPU readl(0x60020000)            Board boots, fabric loads         ↓
 <div class="fact"><b>The learning goal:</b> You're not learning Verilog/FPGA design as a skill — you're learning <b>how the full chain works</b> (hardware → device tree → platform bus → driver) and <b>how to write a kernel driver</b>. The Verilog is a means to an end: it's the hardware that makes the driver interesting.</div>
 
 <h2>What to learn next</h2>
-<p>If you've followed this far, the next things to learn are the software half of the chain, each with its own chapter: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> — theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>, step-by-step recipes in <a href="ch17-cookbook.html">Ch&nbsp;17</a> (the overlay, the driver in Step&nbsp;14, and the end-to-end verification).</p>
+<p>If you've followed this far, the next things to learn are the software half of the chain, each with its own chapter: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> — theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>, step-by-step recipes in <a href="ch16-cookbook.html">Ch&nbsp;16</a> (the overlay, the driver in Step&nbsp;14, and the end-to-end verification).</p>
 <div class="nav">
-<a href="ch12-smartdesign-to-bitstream.html">← Chapter 12</a>
+<a href="ch11-smartdesign-to-bitstream.html">← Chapter 11</a>
 <a class="home" href="index.html">⌂ Home</a>
 <a href="index.html">Index →</a>
 </div>

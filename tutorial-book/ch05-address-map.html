@@ -165,7 +165,7 @@ tr.free td{background:#f0f7ff!important}
 <li><b>Two clusters:</b> a small-peripheral region at <code>0x6000_0000</code> (4–64 KiB slots) and large apertures at <code>0x1800_0000</code>–<code>0x5fff_ffff</code> (128 MiB) plus the <code>0x90xx_xxxx</code> run (3 MiB slots).</li>
 <li><b>The two connected targets are register/SRAM-sized</b> (4 KiB and 64 KiB) — consistent with a register peripheral and small SRAM. <b>Your counter (a handful of 32-bit registers) fits comfortably in a 4 KiB slot.</b></li>
 <li><b>Free space exists</b> in the <code>0x6000_0000</code> region (e.g. <code>0x60021000</code> upward) and the whole <code>0x9...</code> block is available. <b>Your counter's range will be chosen at integration time</b> — you'll pick a free slave port and assign it a range.</li>
-<li><b>Data widths vary per slave</b> (slave0: 32-bit, slave1: 64-bit, alternating) — the interconnect adapts widths. Our counter is 32-bit. <b>The width adaptation has consequences:</b> the master side is 64-bit, so the interconnect splits accesses to a 32-bit slave into <b>multi-beat bursts</b> (<code>ARLEN=1</code> observed for a plain 32-bit read). A slave must therefore handle bursts even though the CPU issued "one" read — see <a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>. This is the bug that hung the bus for days.</li>
+<li><b>Data widths vary per slave</b> (slave0: 32-bit, slave1: 64-bit, alternating) — the interconnect adapts widths. Our counter is 32-bit. <b>The width adaptation has consequences:</b> the master side is 64-bit, so the interconnect splits accesses to a 32-bit slave into <b>multi-beat bursts</b> (<code>ARLEN=1</code> observed for a plain 32-bit read). A slave must therefore handle bursts even though the CPU issued "one" read — see <a href="ch08-axi-slave-protocol.html#bursts">Ch 8</a>. This is the bug that hung the bus for days.</li>
 </ul>
 
 <h2>The connection to Linux: why this matters for your driver</h2>
@@ -212,7 +212,7 @@ tr.free td{background:#f0f7ff!important}
 <ul>
 <li><b>Slave port and range:</b> slave2, <code>0x60020000&ndash;0x60020470</code> (32-bit). It was already configured as a spare in the reference design, so integration reused it and only had to raise <code>NUM_SLAVES</code> to cover the newly connected ports.</li>
 <li><b>AXI4 vs. AXI4-Lite:</b> full AXI4. The interconnect's slave ports are full AXI4; "Lite" is not an option on this design without reconfiguring the IP.</li>
-<li><b>Device tree:</b> done (overlay at boot). The hardware map and software map now agree; theory in <a href="ch07-linux-side.html">Chapter 7</a>, recipe in <a href="ch17-cookbook.html">Ch&nbsp;17</a>.</li>
+<li><b>Device tree:</b> done (overlay at boot). The hardware map and software map now agree; theory in <a href="ch07-linux-side.html">Chapter 7</a>, recipe in <a href="ch16-cookbook.html">Ch&nbsp;16</a>.</li>
 </ul>
 
 <div class="nav">

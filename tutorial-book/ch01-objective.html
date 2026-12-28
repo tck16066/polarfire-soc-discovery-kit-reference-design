@@ -31,9 +31,9 @@
 <tr><td>IRQ_STATUS (0x08)</td><td>Read-only + W1C</td><td>Level-held interrupt pending bit</td></tr>
 <tr><td>HEARTBEAT (0x0C)</td><td>Read-only</td><td>Free-running at the bus clock</td></tr>
 </table>
-<p>Current offsets and widths are fixed by the RTL; see <a href="ch05-address-map.html">Chapter 5</a> and the <a href="ch17-cookbook.html">cookbook</a>.</p>
+<p>Current offsets and widths are fixed by the RTL; see <a href="ch05-address-map.html">Chapter 5</a> and the <a href="ch16-cookbook.html">cookbook</a>.</p>
 
-<div class="fact"><b>Resolved (Dec 13) — what stage 1 actually implements:</b> full <b>AXI4</b> (not AXI4-Lite), because the reference interconnect is full AXI4 and a 32-bit slave hanging off a 64-bit interconnect must still handle multi-beat <i>bursts</i> (see <a href="ch09-axi-slave-protocol.html">Chapter 9</a>). Registers, as built: <code>0x00</code> COUNTER (read-only, +1 per second); <code>0x04</code> BASE (read/write, a write <i>adds</i> to the current value); <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock — a liveness check, not part of the original spec). STATUS / DIP-switch gating is stage 3 and not yet built.</div>
+<div class="fact"><b>Resolved (Dec 13) — what stage 1 actually implements:</b> full <b>AXI4</b> (not AXI4-Lite), because the reference interconnect is full AXI4 and a 32-bit slave hanging off a 64-bit interconnect must still handle multi-beat <i>bursts</i> (see <a href="ch08-axi-slave-protocol.html">Chapter 8</a>). Registers, as built: <code>0x00</code> COUNTER (read-only, +1 per second); <code>0x04</code> BASE (read/write, a write <i>adds</i> to the current value); <code>0x0C</code> HEARTBEAT (read-only, free-running at the bus clock — a liveness check, not part of the original spec). STATUS / DIP-switch gating is stage 3 and not yet built.</div>
 
 <h2>Why hardware-enforced, not software-enforced?</h2>
 <p>The DIP-switch restriction must be enforced by the FPGA fabric, not by a check in the driver. A rejected write must produce an AXI error response that the interconnect propagates back to the CPU, and the driver must translate that into an appropriate Linux error for its caller. This is the point of stage 3: the permission boundary lives in hardware, and software merely observes and reports it.</p>

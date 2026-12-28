@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 11 — The Counter Peripheral in Verilog — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 10 — The Counter Peripheral in Verilog — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -18,12 +18,12 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 11 — The Counter Peripheral in Verilog</h1>
+<h1>Chapter 10 — The Counter Peripheral in Verilog</h1>
 <p class="sub">The whole peripheral, read from the outside in: the architecture first, the register contract next, then every one of the 261 lines of <code>counter_axi_slave.v</code> — what it does, and which Verilog idea it teaches.</p>
 
-<div class="fact"><b>This is the chapter where Verilog stops being a language and becomes a circuit you can point at.</b> You have the protocol (<a href="ch09-axi-slave-protocol.html">Ch 9</a>) and the mental model (<a href="ch10-software-to-verilog.html">Ch 10</a>). The subject here is the real file: <code>script_support/hdl/counter_axi_slave.v</code> — 261 lines, the design that is running on the board. Read §The architecture first (it gives you the map), then §Line by line top to bottom.</div>
+<div class="fact"><b>This is the chapter where Verilog stops being a language and becomes a circuit you can point at.</b> You have the protocol (<a href="ch08-axi-slave-protocol.html">Ch 8</a>) and the mental model (<a href="ch09-software-to-verilog.html">Ch 9</a>). The subject here is the real file: <code>script_support/hdl/counter_axi_slave.v</code> — 261 lines, the design that is running on the board. Read §The architecture first (it gives you the map), then §Line by line top to bottom.</div>
 
-<p class="sub">The file described is at commit <code>fe9054e</code> (the same content as the current HEAD), sha256 <code>08f26c13…</code>. <a href="ch17-cookbook.html">Chapter 17 — The Cookbook</a> has the clickable GitHub link for every line; this chapter is for understanding it.</p>
+<p class="sub">The file described is at commit <code>fe9054e</code> (the same content as the current HEAD), sha256 <code>08f26c13…</code>. <a href="ch16-cookbook.html">Chapter 16 — The Cookbook</a> has the clickable GitHub link for every line; this chapter is for understanding it.</p>
 
 <h2>How the file is organised</h2>
 <table>
@@ -69,7 +69,7 @@ table th{background:var(--accent2)}
                                                                                         │
    IRQ (level) ◄──────────────────────────────────────────────────────────── irq_pending
          │
-         └──► MSS_INT_F2M[1] ──► PLIC 119 ──► CPU  (see Ch 16)</div>
+         └──► MSS_INT_F2M[1] ──► PLIC 119 ──► CPU  (see Ch 15)</div>
 
 <p>Read the diagram as three separate stories that share the clock and the register file:</p>
 <ul>
@@ -91,7 +91,7 @@ table th{background:var(--accent2)}
 
 <div class="fact"><b>Why COUNTER reads as <code>base + counter</code>:</b> the counter is free-running and is never reset by software. "Set the counter to X" is done by writing <code>base = X − counter</code>; all later reads show <code>base + counter</code>, which keeps counting. This avoids a write that would race the clock and lets a reader see the sum at the instant it reads — the adder is combinational, not a stored value.</div>
 
-<p>Unmapped offsets inside the aperture answer <code>SLVERR</code> on a single-beat read (and reads return 0). That is <a href="ch09-axi-slave-protocol.html#golden">the golden rule from Ch 9</a>: never leave a transaction unanswered. Writes to the read-only registers are accepted with <code>OKAY</code> and do nothing — a no-op, not an error.</p>
+<p>Unmapped offsets inside the aperture answer <code>SLVERR</code> on a single-beat read (and reads return 0). That is <a href="ch08-axi-slave-protocol.html#golden">the golden rule from Ch 8</a>: never leave a transaction unanswered. Writes to the read-only registers are accepted with <code>OKAY</code> and do nothing — a no-op, not an error.</p>
 
 <h2>Line by line</h2>
 
@@ -121,12 +121,12 @@ table th{background:var(--accent2)}
     <span class="kw">output wire</span>        AWREADY,
     ...</div>
 
-<p>The port list <b>is the component's physical shape</b> — the exact set of pins that the bus-interface wrapper connects to the SmartDesign (Ch 14). Each line has the same form:</p>
+<p>The port list <b>is the component's physical shape</b> — the exact set of pins that the bus-interface wrapper connects to the SmartDesign (Ch 13). Each line has the same form:</p>
 <ul>
 <li><b><code>input</code>/<code>output</code></b> — direction. An input is driven by the outside world; an output is driven by this module.</li>
 <li><b><code>wire</code></b> — a net: a wire, not storage. (Storage in Verilog is <code>reg</code>; see the registers below.)</li>
 <li><b><code>[7:0]</code></b> — a vector of 8 wires. (For example <code>AWID[7:0]</code>; <code>AWADDR[31:0]</code> is 32; <code>AWUSER[0:0]</code> is a 1-bit vector.)</li>
-<li><b>name</b> — the AXI4 signal name (Ch 9 defined them).</li>
+<li><b>name</b> — the AXI4 signal name (Ch 8 defined them).</li>
 </ul>
 
 <table>
@@ -142,9 +142,9 @@ table th{background:var(--accent2)}
 
 <p><b>Clock and reset come from the platform, not from this module.</b> <code>ACLK</code> is the <code>FIC_0_CLK</code> net that <code>CLOCKS_AND_RESETS_0:FIC_0_CLK</code> drives into <code>FIC_0_PERIPHERALS_0:ACLK</code>, and <code>ARESETn</code> is <code>CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK</code>, the output of a CoreReset block. Both fan out inside <code>FIC_0_PERIPHERALS</code> to every component alongside this one (<a href="ch04-fic0-topology.html">Ch 4</a>). What makes them change — in particular what drives ARESETn and when it falls — is in the reset box under <i>The 1 Hz tick</i> below.</p>
 
-<p><b>What the design does with them:</b> it <i>uses</i> the address, length, ID, VALID/READY and data signals; it <i>accepts and ignores</i> the rest (<code>AWSIZE</code>, <code>AWBURST</code>, <code>AWLOCK</code>, <code>AWCACHE</code>, <code>AWPROT</code>, <code>AWQOS</code>, <code>AWREGION</code>, and the AR equivalents). They are in the port list because an AXI4 bus interface (BIF) definition requires them — a port that is not listed cannot be connected (Ch 14). "Ignorable" is the protocol's own word: a slave is allowed not to use them, but it must still have the pin and never leave an output undriven. The <code>USER</code> outputs are passed through from the corresponding inputs (the design's choice; they are not part of the address/data path).</p>
+<p><b>What the design does with them:</b> it <i>uses</i> the address, length, ID, VALID/READY and data signals; it <i>accepts and ignores</i> the rest (<code>AWSIZE</code>, <code>AWBURST</code>, <code>AWLOCK</code>, <code>AWCACHE</code>, <code>AWPROT</code>, <code>AWQOS</code>, <code>AWREGION</code>, and the AR equivalents). They are in the port list because an AXI4 bus interface (BIF) definition requires them — a port that is not listed cannot be connected (Ch 13). "Ignorable" is the protocol's own word: a slave is allowed not to use them, but it must still have the pin and never leave an output undriven. The <code>USER</code> outputs are passed through from the corresponding inputs (the design's choice; they are not part of the address/data path).</p>
 
-<div class="fact"><b>Two width details worth noticing.</b> <code>AWLEN[7:0]</code> holds a count of 0–255 <i>minus one</i>, so a burst can be 1–256 beats (Ch 9). <code>WSTRB[3:0]</code> is one bit per byte of the 32-bit <code>WDATA</code>: bit 0 enables byte 0, etc. Both widths come straight out of the AXI4 specification.</div>
+<div class="fact"><b>Two width details worth noticing.</b> <code>AWLEN[7:0]</code> holds a count of 0–255 <i>minus one</i>, so a burst can be 1–256 beats (Ch 8). <code>WSTRB[3:0]</code> is one bit per byte of the 32-bit <code>WDATA</code>: bit 0 enables byte 0, etc. Both widths come straight out of the AXI4 specification.</div>
 
 <h3>3. Constants and the AXI response encodings — lines 73–78</h3>
 <div class="snippet">    <span class="kw">localparam</span> [7:0] REG_COUNTER    = <span class="num">8'h00</span>;
@@ -172,11 +172,11 @@ table th{background:var(--accent2)}
     <span class="kw">end</span></div>
 
 <ul>
-<li><b><code>CLK_DIV_MAX = 125_000_000 − 1</code></b>. The divider counts 0 … 124,999,999 — that is 125,000,000 values. 27 bits is enough because 2<sup>27</sup> = 134,217,728 ≥ 125,000,000 (the same arithmetic as Ch 10's "increment every second"). The <code>− 1</code> is because counting starts at 0 and the last state <i>is</i> the tick.</li>
+<li><b><code>CLK_DIV_MAX = 125_000_000 − 1</code></b>. The divider counts 0 … 124,999,999 — that is 125,000,000 values. 27 bits is enough because 2<sup>27</sup> = 134,217,728 ≥ 125,000,000 (the same arithmetic as Ch 9's "increment every second"). The <code>− 1</code> is because counting starts at 0 and the last state <i>is</i> the tick.</li>
 <li><b><code>reg [26:0] clk_div</code></b> — 27 flip-flops that hold the current count. A <code>reg</code> is the storage element; its value is changed only inside an <code>always</code> block on a clock edge.</li>
 <li><b><code>wire tick_1hz = (clk_div == CLK_DIV_MAX);</code></b> — a comparator, not a register: it is 1 whenever the count is at its last value, so tick is true for exactly one ACLK cycle per second. This is an <b>enable</b>, not a clock: every flip-flop in the design still runs on ACLK; tick only tells the counters "now". Using a divided signal as a clock would create a new clock domain — a separate family of problems we deliberately avoid.</li>
 <li><b><code>always @(posedge ACLK or negedge ARESETn)</code></b> — the event list: the block runs on every rising ACLK edge <i>and</i> on the falling edge of ARESETn. That second trigger is <b>asynchronous</b> — it does not wait for a clock edge — because ARESETn can go low when there is no clock edge to wait for (while the fabric PLL is unlocking, ACLK is not running yet). <code>if (!ARESETn)</code> is the reset branch. What drives ARESETn and when it can fall: the box below.</li>
-<li><b><code>&lt;=</code> (non-blocking assignment)</b> — "schedule this new value at the end of the time step." Reads in the block see the old value; the new value appears after the edge. This is how flip-flops are written (Ch 10), and why the order of statements inside a clocked block does not turn them into sequential instructions.</li>
+<li><b><code>&lt;=</code> (non-blocking assignment)</b> — "schedule this new value at the end of the time step." Reads in the block see the old value; the new value appears after the edge. This is how flip-flops are written (Ch 9), and why the order of statements inside a clocked block does not turn them into sequential instructions.</li>
 <li><b>Wrap logic:</b> when <code>tick_1hz</code> is true the count goes to 0; otherwise it adds 1. So <code>clk_div</code> passes through 0 … 124,999,999, and on the edge where it reaches 124,999,999 the <i>next</i> value is 0: one tick every 125,000,000 edges = 1 s.</li>
 </ul>
 
@@ -206,7 +206,7 @@ tick_1hz:     0         0         0       ...   1             0
 <ul>
 <li><b><code>counter</code></b> increments on <code>tick_1hz</code> — an <code>if</code> around a non-blocking assignment is a synchronous enable: "on this clock edge, if tick is 1, next counter = counter + 1; else keep."</li>
 <li><b><code>heartbeat</code></b> increments on <b>every</b> ACLK edge (no condition): a free-running clock counter. Its job is diagnostics — read at 0x0C it shows the bus clock is alive and how many cycles elapsed between two reads (it also catches a dead/stopped fabric clock when the counter stops changing).</li>
-<li><b>Two registers in one always block</b> is fine: both are updated on the same edge from registers they own. What is <i>not</i> fine is <b>one register assigned in two always blocks</b> — that is a multi-driven net, a synthesis error or a simulation race (Ch 15's Bug 1: a second, un-strobed <code>base</code> block silently won the race). <b>Single-writer rule:</b> every <code>reg</code> in this file is driven by exactly one always block. <code>base</code> and <code>irq_pending</code> are <i>declared</i> here (lines 93–94) but they are owned and reset by the write and interrupt blocks below — declaration is not ownership.</li>
+<li><b>Two registers in one always block</b> is fine: both are updated on the same edge from registers they own. What is <i>not</i> fine is <b>one register assigned in two always blocks</b> — that is a multi-driven net, a synthesis error or a simulation race (Ch 14's Bug 1: a second, un-strobed <code>base</code> block silently won the race). <b>Single-writer rule:</b> every <code>reg</code> in this file is driven by exactly one always block. <code>base</code> and <code>irq_pending</code> are <i>declared</i> here (lines 93–94) but they are owned and reset by the write and interrupt blocks below — declaration is not ownership.</li>
 <li><b>Reset values:</b> this block resets the two counters it owns; <code>base</code> resets in the write block, <code>irq_pending</code> in the interrupt block. No flip-flop is left without a reset value.</li>
 </ul>
 
@@ -283,7 +283,7 @@ tick_1hz:     0         0         0       ...   1             0
 <p>Walking the block:</p>
 <ul>
 <li><b>The reset branch</b> puts every one of the eleven registers to a known value; <code>r_issingle &lt;= 1'b1</code> is just a safe default.</li>
-<li><b><code>if (r_handshake) r_valid &lt;= 1'b0;</code></b> — a beat was taken, so retire it (RVALID low). This is the only thing that lowers RVALID; if RREADY is low, RVALID and the data stay put. <b>That is the AXI stability rule</b> (Ch 9): once VALID is asserted it cannot be withdrawn until the handshake.</li>
+<li><b><code>if (r_handshake) r_valid &lt;= 1'b0;</code></b> — a beat was taken, so retire it (RVALID low). This is the only thing that lowers RVALID; if RREADY is low, RVALID and the data stay put. <b>That is the AXI stability rule</b> (Ch 8): once VALID is asserted it cannot be withdrawn until the handshake.</li>
 <li><b><code>if (ar_accept)</code></b> — capture the transfer facts: the start address (<code>r_addr</code>), the beat count (<code>r_cnt = ARLEN + 8'd1</code> — LEN is "beats minus one"), the ID (<code>arid_latch</code>), a note of whether it was single-beat (<code>r_issingle</code>), and set <code>rd_busy</code>. (The 8-bit add means ARLEN=255 wraps to 0, but the counter treats 0 as "255 more": a 256-beat burst still emits all 256 beats.)</li>
 <li><b><code>if (rd_busy &amp;&amp; !r_valid)</code></b> — "present the next beat when a burst is in progress and the current output register is empty." The <code>!r_valid</code> guard is what stops it from overwriting a beat the master hasn't accepted yet.</li>
 <li><b><code>r_valid &lt;= 1'b1;</code></b> asserts RVALID. <b><code>r_last &lt;= (r_cnt == 8'd1);</code></b> RLAST is a combinational comparison latched into a register: true only on the final beat. <b><code>rid_r &lt;= arid_latch;</code></b> echoes the captured ARID on every beat (AXI: RID must match the ARID of the request).</li>
@@ -292,7 +292,7 @@ tick_1hz:     0         0         0       ...   1             0
   <li><code>REG_COUNTER</code>: <code>base + counter</code> — the adder is described here, not stored: the sum is computed when the read is prepared, from the register values at that clock edge.</li>
   <li><code>REG_BASE</code>, <code>REG_HEARTBEAT</code>: the register's value.</li>
   <li><code>REG_IRQ_STATUS</code>: <code>{31'd0, irq_pending}</code> — curly braces are concatenation: thirty-one zero bits and the one-bit flag, i.e. the flag in bit 0 and zeros above.</li>
-  <li><code>default</code>: data 0, and <code>r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY</code> — the ternary operator (a mux in an expression). An unmapped <i>single-beat</i> read reports SLVERR (the golden rule). An unmapped beat inside a <i>burst</i> answers OKAY/0 deliberately: a 64-bit master read is split into 2 beats at this 32-bit slave (Ch 9), and the second beat's address can fall outside the register map — erroring there would make an ordinary read fault.</li>
+  <li><code>default</code>: data 0, and <code>r_resp &lt;= r_issingle ? RESP_SLVERR : RESP_OKAY</code> — the ternary operator (a mux in an expression). An unmapped <i>single-beat</i> read reports SLVERR (the golden rule). An unmapped beat inside a <i>burst</i> answers OKAY/0 deliberately: a 64-bit master read is split into 2 beats at this 32-bit slave (Ch 8), and the second beat's address can fall outside the register map — erroring there would make an ordinary read fault.</li>
   </ul></li>
 <li><b><code>r_addr &lt;= r_addr + 32'd4;</code></b> — the INCR burst rule: every beat is 4 bytes along (32-bit data path). <b><code>if (r_cnt == 8'd1)</code></b> — this was the last beat, so <code>rd_busy &lt;= 1'b0</code> and the count clears; otherwise decrement the count for the next beat.</li>
 </ul>
@@ -373,11 +373,11 @@ tick_1hz:     0         0         0       ...   1             0
 <li><b><code>if (aw_accept)</code></b> — latch the beat address (<code>w_addr</code>), the write ID (<code>wid_latch</code>), and pre-compute <code>w_start_ok</code>: a logical OR (<code>||</code>) of four equality tests on the low byte of AWADDR. That word will become BRESP at the end. Then set <code>wr_busy</code> so the W beats can now flow.</li>
 <li><b><code>if (w_accept)</code></b> — each accepted write data beat:
   <ul>
-  <li><b><code>if (w_addr[7:0] == REG_BASE)</code></b> — only the BASE register is writable in this block. Then four guarded assignments, one per byte lane: <b><code>if (WSTRB[0]) base[7:0] &lt;= WDATA[7:0];</code></b> etc. Read that as: "if the master says byte 0 is valid, copy byte 0; if not, leave it alone." <code>base[7:0]</code> is a bit (part) select of the register — bits 7:0 are the low byte. Partial writes are the point: writing <code>0x11223344</code> with <code>WSTRB=0011</code> writes only bytes 0–1, leaving bytes 2–3 untouched. This is what the byte-strobe test in Ch 15 checks (and where the byte-order expectation bug was found).</li>
+  <li><b><code>if (w_addr[7:0] == REG_BASE)</code></b> — only the BASE register is writable in this block. Then four guarded assignments, one per byte lane: <b><code>if (WSTRB[0]) base[7:0] &lt;= WDATA[7:0];</code></b> etc. Read that as: "if the master says byte 0 is valid, copy byte 0; if not, leave it alone." <code>base[7:0]</code> is a bit (part) select of the register — bits 7:0 are the low byte. Partial writes are the point: writing <code>0x11223344</code> with <code>WSTRB=0011</code> writes only bytes 0–1, leaving bytes 2–3 untouched. This is what the byte-strobe test in Ch 14 checks (and where the byte-order expectation bug was found).</li>
   <li><b><code>w_addr &lt;= w_addr + 32'd4;</code></b> — advance the beat address: INCR burst, 4 bytes per beat (same as the read path).</li>
   <li><b><code>if (WLAST)</code></b> — the master marks the final beat. Then: clear <code>wr_busy</code>; raise <code>b_valid</code>; echo the ID (<code>bid_r &lt;= wid_latch</code>); pass <code>buser_r &lt;= AWUSER</code>; and set the response from the precomputed <code>w_start_ok</code> with a ternary: OKAY if the burst's <i>starting</i> address mapped, else SLVERR.</li>
   </ul></li>
-<li><b>Response granularity:</b> one B response for the whole write burst, after the last beat — the "mirror image" of the read path's RLAST rule (Ch 9). Note the write response is decided by the start address (<code>w_start_ok</code>), so a burst whose start is a valid register gets OKAY.</li>
+<li><b>Response granularity:</b> one B response for the whole write burst, after the last beat — the "mirror image" of the read path's RLAST rule (Ch 8). Note the write response is decided by the start address (<code>w_start_ok</code>), so a burst whose start is a valid register gets OKAY.</li>
 <li><b>IRQ_STATUS is not handled here.</b> A write to 0x08 is recognised in the interrupt block (next section) using the same <code>w_accept</code>/<code>w_addr</code> signals — <i>reading</i> a signal from several always blocks is fine (a fan-out); <i>assigning</i> <code>irq_pending</code> in two blocks would not be. The write block deliberately leaves <code>irq_pending</code> alone.</li>
 </ul>
 
@@ -410,7 +410,7 @@ tick_1hz:     0         0         0       ...   1             0
 <ul>
 <li><b><code>irq_status_w1c</code></b> — a four-term AND (<code>&amp;&amp;</code>): the write data handshake is happening, the beat's address is 0x08, byte 0 is enabled, and bit 0 of the data is 1. That is what "write 1 to clear" means at the wire level: nothing else clears the flag (no auto-clear on read).</li>
 <li><b>The always block</b> has an <code>if / else if</code> priority chain: <code>tick_1hz</code> first, then the clear. So if a tick and a W1C land on the same clock edge, <b>the set wins</b> — the pending flag stays 1 and the new increment is not lost. That is the "set dominates clear" rule from the comment; it is why the clear is an <code>else if</code>, not a separate <code>if</code> that could override the tick.</li>
-<li><b><code>assign IRQ = irq_pending;</code></b> — the output is a <b>level</b>, not a pulse: it stays high until software clears the flag. The MSS interrupt input is level-sensitive and must remain asserted until serviced (Ch 16). The PLIC enable and the driver's <code>request_irq()</code> are where the interrupt is masked/delivered — the peripheral itself has no mask bit. The whole delivery path is <a href="ch16-interrupts.html">Chapter 16</a>.</li>
+<li><b><code>assign IRQ = irq_pending;</code></b> — the output is a <b>level</b>, not a pulse: it stays high until software clears the flag. The MSS interrupt input is level-sensitive and must remain asserted until serviced (Ch 15). The PLIC enable and the driver's <code>request_irq()</code> are where the interrupt is masked/delivered — the peripheral itself has no mask bit. The whole delivery path is <a href="ch15-interrupts.html">Chapter 15</a>.</li>
 </ul>
 
 <h3>9. Simulation-only VCD dump, <code>endmodule</code> — lines 249–261</h3>
@@ -442,14 +442,14 @@ tick_1hz:     0         0         0       ...   1             0
 <li><b>Fixed 32-bit, word-addressed INCR bursts.</b> <code>AWSIZE</code>/<code>AWBURST</code> are ignored; every beat steps the address by 4. A FIXED or WRAP burst, or a narrow transfer, would not behave.</li>
 <li><b>Only the low byte of the address is decoded</b> (<code>x_addr[7:0]</code>). The crossbar has already decoded the full 32-bit address into this slave's aperture (Ch 5); the peripheral needs only the offset.</li>
 <li><b>Single outstanding read and single outstanding write</b>, IDs echoed but no reordering. No exclusive access (no EXOKAY path).</li>
-<li><b>Unmapped burst filler beats answer OKAY/0 instead of SLVERR</b> — deliberate, because the 64→32-bit width splitter of the interconnect can generate a beat at an address outside the register map as part of a perfectly ordinary read (Ch 9).</li>
-<li><b>No interrupt mask in the peripheral</b> — masking is a PLIC/driver matter (Ch 16).</li>
+<li><b>Unmapped burst filler beats answer OKAY/0 instead of SLVERR</b> — deliberate, because the 64→32-bit width splitter of the interconnect can generate a beat at an address outside the register map as part of a perfectly ordinary read (Ch 8).</li>
+<li><b>No interrupt mask in the peripheral</b> — masking is a PLIC/driver matter (Ch 15).</li>
 </ul>
 
 <h2>What the code is shaped by — the three bugs it encodes</h2>
 <ol>
-<li><b>The burst hang.</b> An earlier revision accepted only <code>ARLEN==0</code> / <code>AWLEN==0</code>. The interconnect splits a 64-bit CPU access into a 2-beat burst for this 32-bit slave, so that RTL answered ARREADY and then never produced RVALID/BVALID — the bus hung until power cycle. The fix is the <code>r_cnt</code>/<code>WLAST</code> handling in the two state machines above (the header comment calls it the ROOT-CAUSE FIX). See <a href="ch09-axi-slave-protocol.html#bursts">Ch 9</a>.</li>
-<li><b>The multi-driven register.</b> <code>base</code> once had a second always block (an unstrobed write) that silently raced the strobed one; the byte-strobe test caught it. The rule now is the single-writer rule — every <code>reg</code> is assigned by exactly one always block in this file (Ch 15, Bug 1).</li>
+<li><b>The burst hang.</b> An earlier revision accepted only <code>ARLEN==0</code> / <code>AWLEN==0</code>. The interconnect splits a 64-bit CPU access into a 2-beat burst for this 32-bit slave, so that RTL answered ARREADY and then never produced RVALID/BVALID — the bus hung until power cycle. The fix is the <code>r_cnt</code>/<code>WLAST</code> handling in the two state machines above (the header comment calls it the ROOT-CAUSE FIX). See <a href="ch08-axi-slave-protocol.html#bursts">Ch 8</a>.</li>
+<li><b>The multi-driven register.</b> <code>base</code> once had a second always block (an unstrobed write) that silently raced the strobed one; the byte-strobe test caught it. The rule now is the single-writer rule — every <code>reg</code> is assigned by exactly one always block in this file (Ch 14, Bug 1).</li>
 <li><b>The SLVERR code.</b> An earlier draft used <code>2'b01</code> for SLVERR, which is actually EXOKAY. The constant is <code>2'b10</code> now and the comment next to it exists to stop the mistake being repeated (line 78).</li>
 </ol>
 
@@ -470,20 +470,20 @@ tick_1hz:     0         0         0       ...   1             0
 </table>
 
 <h2>How it is verified</h2>
-<p>The RTL is exercised by two testbenches before any bitstream exists (details, commands and the bug stories are in <a href="ch15-testing.html">Chapter 15</a>): <code>counter_axi_slave_tb.v</code> — eight single-beat tests (reset, base write/read, counter write ignored, SLVERR on 0x10, IRQ_STATUS W1C, ID echo + RLAST, byte strobes, counter stability) with 15 checks — and <code>counter_axi_slave_burst_tb.v</code> — four burst tests (1, 2, 3, 3b). The burst testbench exists because the single-beat suite passed while the real hardware hung: the transaction shape it never sent was exactly the one the interconnect sends (Ch 15).</p>
+<p>The RTL is exercised by two testbenches before any bitstream exists (details, commands and the bug stories are in <a href="ch14-testing.html">Chapter 14</a>): <code>counter_axi_slave_tb.v</code> — eight single-beat tests (reset, base write/read, counter write ignored, SLVERR on 0x10, IRQ_STATUS W1C, ID echo + RLAST, byte strobes, counter stability) with 15 checks — and <code>counter_axi_slave_burst_tb.v</code> — four burst tests (1, 2, 3, 3b). The burst testbench exists because the single-beat suite passed while the real hardware hung: the transaction shape it never sent was exactly the one the interconnect sends (Ch 14).</p>
 
 <p>To run them yourself, from the repo root:</p>
 <pre><code>iverilog -o counter_sim script_support/hdl/counter_axi_slave.v script_support/hdl/counter_axi_slave_tb.v &amp;&amp; vvp counter_sim</code></pre>
 <p>Read the testbench's <code>axi_read</code>/<code>axi_write</code> tasks next to the RTL: they are the "master" side of every signal in the port list, and seeing both sides makes the handshake concrete.</p>
 
 <h2>What to learn next</h2>
-<p>You now have the peripheral itself. Next: how this file is wrapped as a SmartDesign component and wired to the FIC0 bus (<a href="ch14-component-wrap.html">Chapter 14</a> and <a href="ch13-ip-reality-platform-bus.html">Chapter 13</a>), the build pipeline (<a href="ch12-smartdesign-to-bitstream.html">Chapter 12</a>), the testbench in detail (<a href="ch15-testing.html">Chapter 15</a>), and the interrupt path that <code>IRQ</code> feeds (<a href="ch16-interrupts.html">Chapter 16</a>). The line-by-line GitHub links for this file are in <a href="ch17-cookbook.html">Chapter 17 — The Cookbook</a>.</p>
+<p>You now have the peripheral itself. Next: how this file is wrapped as a SmartDesign component and wired to the FIC0 bus (<a href="ch13-component-wrap.html">Chapter 13</a> and <a href="ch12-ip-reality-platform-bus.html">Chapter 12</a>), the build pipeline (<a href="ch11-smartdesign-to-bitstream.html">Chapter 11</a>), the testbench in detail (<a href="ch14-testing.html">Chapter 14</a>), and the interrupt path that <code>IRQ</code> feeds (<a href="ch15-interrupts.html">Chapter 15</a>). The line-by-line GitHub links for this file are in <a href="ch16-cookbook.html">Chapter 16 — The Cookbook</a>.</p>
 
 <div class="nav">
-<a href="ch10-software-to-verilog.html">← Chapter 10</a>
+<a href="ch09-software-to-verilog.html">← Chapter 9</a>
 <a class="home" href="index.html">⌂ Home</a>
 
-<a href="ch12-smartdesign-to-bitstream.html">Chapter 12: From SmartDesign to Bitstream →</a>
+<a href="ch11-smartdesign-to-bitstream.html">Chapter 11: From SmartDesign to Bitstream →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>
 </div>

@@ -118,7 +118,7 @@
     reg = &lt;0x0 0x60020000 0x0 0x470&gt;;  /* address, size — match the hardware range */
     status = "okay";
 };</code></pre>
-<p><b>Note the size.</b> The hardware decodes only <code>0x470</code> bytes on that slave port. If the <code>reg</code> claims a full 4&nbsp;KiB, the driver is licensed to touch addresses the fabric does not answer &mdash; and an unanswered AXI access hangs the CPU (Ch&nbsp;9). Claim exactly what the hardware decodes. If you widen the hardware range later, widen <code>reg</code> with it.</p>
+<p><b>Note the size.</b> The hardware decodes only <code>0x470</code> bytes on that slave port. If the <code>reg</code> claims a full 4&nbsp;KiB, the driver is licensed to touch addresses the fabric does not answer &mdash; and an unanswered AXI access hangs the CPU (Ch&nbsp;8). Claim exactly what the hardware decodes. If you widen the hardware range later, widen <code>reg</code> with it.</p>
 
 <p>Then your Linux driver's <code>platform_driver</code> will match on <code>"mycompany,counter"</code>, and its probe function will call <code>ioremap()</code> on the <code>reg</code> address to get a kernel virtual address for reading/writing the counter registers.</p>
 
@@ -132,7 +132,7 @@
 
 <div class="fact"><b>Key finding:</b> the hardware map and software map <b>agree exactly</b>. The device tree <code>reg</code> properties match the FIC0 interconnect's <code>SLAVE*_START_ADDR</code>/<code>END_ADDR</code> ranges. Slave 2 (<code>0x60020000&ndash;0x60020470</code>) had no device tree node &mdash; it was the spare. <b>Since Dec 13 the spare is our counter</b>, so that node is the one you will add. A missing node is not a fault: Linux simply does not know the device exists, and no driver ever probes.</div>
 
-<p>For the counter, the address range is assigned (slave 2, <code>0x60020000&ndash;0x60020470</code>). The device-tree node and the platform driver that uses it are covered in this chapter — <a href="#the-driver">"The platform driver"</a> — with the step-by-step recipes in <a href="ch17-cookbook.html">Ch&nbsp;17</a>.</p>
+<p>For the counter, the address range is assigned (slave 2, <code>0x60020000&ndash;0x60020470</code>). The device-tree node and the platform driver that uses it are covered in this chapter — <a href="#the-driver">"The platform driver"</a> — with the step-by-step recipes in <a href="ch16-cookbook.html">Ch&nbsp;16</a>.</p>
 <h2 id="where-dt-lives">Where the device tree physically lives (and how a change reaches the board)</h2>
 <p>Everything above is about the <i>contents</i> of the device tree. This section is about <i>where the bytes live</i> — because "edit the .dts and rebuild" is only half the story, and the other half is where the surprises are. All of it was read directly off the board and the build machine on Dec 18, 2026.</p>
 
@@ -273,7 +273,7 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 
 <div class="fact"><b>The key principle:</b> vendor layers stay pristine. You don't modify <code>meta-mchp</code> directly — you create your own layer and add it to <code>bblayers.conf</code>. This preserves upgrade paths and avoids merge conflicts when Microchip updates their BSP.</div>
 
-<p><b>Adding your own layer:</b> a custom layer is its own git repository, created <i>outside</i> the vendor workspace (in your own source tree, e.g. <code>~/fpga/src/meta-tkemp</code>). It holds <code>conf/layer.conf</code>, your <code>.bbappend</code> files, and the source files those recipes reference. You register it by absolute path — <code>bitbake-layers add-layer /path/to/meta-tkemp</code> — which appends the path to <code>build/conf/bblayers.conf</code> (local generated build configuration, not vendor source; it can point anywhere on disk). The cookbook has the exact commands (<a href="ch17-cookbook.html#yocto-layer">Ch 17, Step 11</a>).</p>
+<p><b>Adding your own layer:</b> a custom layer is its own git repository, created <i>outside</i> the vendor workspace (in your own source tree, e.g. <code>~/fpga/src/meta-tkemp</code>). It holds <code>conf/layer.conf</code>, your <code>.bbappend</code> files, and the source files those recipes reference. You register it by absolute path — <code>bitbake-layers add-layer /path/to/meta-tkemp</code> — which appends the path to <code>build/conf/bblayers.conf</code> (local generated build configuration, not vendor source; it can point anywhere on disk). The cookbook has the exact commands (<a href="ch16-cookbook.html#yocto-layer">Ch 16, Step 11</a>).</p>
 
 <h3 id="yocto-config">Configuration: local.conf, image features, and the root password landmine</h3>
 <p>A build has two configuration files, both generated under <code>build/conf/</code>: <code>bblayers.conf</code> says <i>which</i> layers exist; <code>local.conf</code> says how <i>this build</i> is set up &mdash; the machine, the init system, which image features are on, how many tasks run in parallel. It is not part of any layer and not vendor-tracked: it is your build's settings.</p>
@@ -301,7 +301,7 @@ arch/riscv/boot/dts/microchip/mpfs-disco-kit-fabric.dtsi  # line 9:  fabric-bus@
 <p>On this board the consequence is severe: a freshly flashed image would have passwordless SSH dead (connect, then no command runs) and a console login that asks for a password change the operator cannot supply.</p>
 <p>The fix is a one-line cancellation in our own layer &mdash; the same override idiom as <code>IMAGE_INSTALL:remove</code> earlier:</p>
 <pre><code>EXTRA_USERS_PARAMS:remove = "passwd-expire root;"</code></pre>
-<p>It lives in the <code>mchp-base-image.bbappend</code> (<a href="ch17-cookbook.html#fit-image">Ch 17, Step 12.2</a>): a variable-level deletion applied to the value after everything has been assigned, so the vendor's <code>local.conf</code> and the vendor <code>meta-mchp</code> stay untouched.</p>
+<p>It lives in the <code>mchp-base-image.bbappend</code> (<a href="ch16-cookbook.html#fit-image">Ch 16, Step 12.2</a>): a variable-level deletion applied to the value after everything has been assigned, so the vendor's <code>local.conf</code> and the vendor <code>meta-mchp</code> stay untouched.</p>
 <div class="fact"><b>Verified on the rebuilt rootfs (Dec 25, 2026):</b> <code>grep ^root: etc/shadow</code> &rarr; <code>root::15069:0:99999:7:::</code> &mdash; the third field is a real date, not 0. After that image was flashed to the board by the initramfs updater, passwordless root SSH still worked.</div>
 <p class="src">Source-checked Dec 25, 2026: <code>local.conf</code>, <code>rootfs-postcommands.bbclass</code>, <code>core-image.bbclass</code>, OpenSSH 9.6p1 <code>auth-passwd.c</code> / <code>auth.c</code>, the base-passwd patch, and the built rootfs's <code>etc/shadow</code> / <code>etc/ssh/sshd_config</code>.</p>
 
@@ -333,7 +333,7 @@ setenv fdt_cmd "fdt apply $"$dtbo_name; run fdt_cmd; setexpr idx $inc + $idx; do
 <p>After boot the kernel can merge an overlay into the live device tree itself. <code>CONFIG_OF_OVERLAY=y</code> and <code>CONFIG_OF_CONFIGFS=y</code> (both verified on the board) expose the interface under configfs — which systemd mounts at <code>/sys/kernel/config</code> via its <code>sys-kernel-config.mount</code> unit:</p>
 <pre><code>mkdir /sys/kernel/config/device-tree/overlays/counter
 cat counter_overlay.dtbo &gt; /sys/kernel/config/device-tree/overlays/counter/dtbo</code></pre>
-<p>The write enters the kernel's overlay machinery (<code>drivers/of/overlay.c</code>): the fragment is parsed, its node merged into the live tree, and the platform device appears. <code>rmdir</code> detaches it. The merge is gone at reboot — unless something re-applies it each boot. A one-shot <b>systemd service</b> runs those two commands at boot: that is the shipped solution here (<a href="ch17-cookbook.html#fit-image">Ch 17, Step 12</a>).</p>
+<p>The write enters the kernel's overlay machinery (<code>drivers/of/overlay.c</code>): the fragment is parsed, its node merged into the live tree, and the platform device appears. <code>rmdir</code> detaches it. The merge is gone at reboot — unless something re-applies it each boot. A one-shot <b>systemd service</b> runs those two commands at boot: that is the shipped solution here (<a href="ch16-cookbook.html#fit-image">Ch 16, Step 12</a>).</p>
 
 <h3>Getting a change onto the board: the routes, concretely</h3>
 <table>
@@ -382,9 +382,9 @@ ls /sys/bus/platform/devices/ | grep 60020000     # -&gt; 60020000.tkemp-counter
 
 # remove (detach: the device disappears; the overlay is not persistent)
 rmdir /sys/kernel/config/device-tree/overlays/counter</code></pre>
-<p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch13-ip-reality-platform-bus.html#binding">Ch 13, "How the match actually happens"</a>.</p>
+<p>What happens the moment that device appears — the match, <code>probe()</code>, and the loop to run when nothing binds — is <a href="ch12-ip-reality-platform-bus.html#binding">Ch 12, "How the match actually happens"</a>.</p>
 
-<p><b>Kernel-side changes are a third kind.</b> A new kernel, a rebuilt base DTB or an embedded initramfs all travel as the single <code>fitImage</code> on p1: copy the new file over (to a temp name, check its <code>sha256</code>, <code>mv</code>, <code>sync</code>, reboot) and U-Boot loads it. <a href="ch17-cookbook.html#step-update">Ch 17, Step 13</a> and <a href="#boot-chain">"The boot chain"</a> below.</p>
+<p><b>Kernel-side changes are a third kind.</b> A new kernel, a rebuilt base DTB or an embedded initramfs all travel as the single <code>fitImage</code> on p1: copy the new file over (to a temp name, check its <code>sha256</code>, <code>mv</code>, <code>sync</code>, reboot) and U-Boot loads it. <a href="ch16-cookbook.html#step-update">Ch 16, Step 13</a> and <a href="#boot-chain">"The boot chain"</a> below.</p>
 
 <h3 id="compile-overlay">Compiling the overlay: the command, the trap, and the warnings</h3>
 <p>The recipe's one-line <code>dtc</code> call deserves its own section, because two things surprise everyone who runs it: a <b>label trap</b> that stops the compile cold, and a <b>warning wall</b> that appears even when everything is correct. Both were hit and resolved on this project on Dec 19, 2026.</p>
@@ -457,7 +457,7 @@ Relying on default #size-cells value</code></pre>
 <p>Both items that used to be queued are now answered on the hardware side: the node goes under <code>fabric-bus@40000000</code> with <code>compatible</code> + <code>reg</code>, and the integration mechanism is the <code>sd_instantiate_component</code> + <code>sd_connect_pins</code> + <code>SLAVE*_START_ADDR</code> trio described in Ch&nbsp;4/5/11/13. The device tree is written (the overlay) and the driver is written and verified on the board (<a href="#the-driver">"The platform driver"</a>).</p>
 
 <h2 id="the-driver">The platform driver: from device to userspace</h2>
-<p>The overlay creates the <i>device</i>; a driver is what claims it. This section is the driver this project actually wrote &mdash; the design decisions, the one real bug it had, and the second interface (sysfs) it exposes. The executable version &mdash; every recipe file, the build commands, and the checks &mdash; is <a href="ch17-cookbook.html#step-driver">Ch 17, Step 14</a>.</p>
+<p>The overlay creates the <i>device</i>; a driver is what claims it. This section is the driver this project actually wrote &mdash; the design decisions, the one real bug it had, and the second interface (sysfs) it exposes. The executable version &mdash; every recipe file, the build commands, and the checks &mdash; is <a href="ch16-cookbook.html#step-driver">Ch 16, Step 14</a>.</p>
 
 <h3 id="driver-decision">The decision: a platform driver, not UIO</h3>
 <p>Linux offers two mainstream ways to reach a memory-mapped peripheral like this counter, and the choice shapes everything after it:</p>
@@ -470,14 +470,14 @@ Relying on default #size-cells value</code></pre>
 <h3 id="driver-anatomy">Anatomy: match table, probe, and the char device</h3>
 <p>Three pieces, in the order the kernel runs them:</p>
 <ol>
-<li><b>The match table.</b> An <code>of_device_id</code> array listing <code>.compatible = "tkemp,counter"</code> &mdash; the same string the overlay's node carries. This is the only link between the hardware description and the driver; change one and you must change the other (the maintenance map in Ch 17 tracks it).</li>
+<li><b>The match table.</b> An <code>of_device_id</code> array listing <code>.compatible = "tkemp,counter"</code> &mdash; the same string the overlay's node carries. This is the only link between the hardware description and the driver; change one and you must change the other (the maintenance map in Ch 16 tracks it).</li>
 <li><b>Probe.</b> When the driver core matches, it calls probe once. Probe maps the register block (<code>ioremap</code> on the <code>reg</code> address from the device tree), saves its own state with <code>platform_set_drvdata()</code>, and registers the userspace interface, requests IRQ 119, and installs the W1C handler. If any step fails, probe returns an error and the device stays unbound &mdash; the same "unbound" state the overlay alone leaves it in.</li>
 <li><b>The userspace interface: a misc char device.</b> A <b>miscdevice</b> (<a href="glossary.html#miscdevice">glossary</a>) is the kernel's "I just need a /dev node" mechanism: register it and Linux creates <code>/dev/tkemp-counter</code> on the fixed misc major (10) with a dynamically assigned minor number. The driver supplies four file operations:
 <ul>
 <li><code>read()</code> &mdash; one decimal ASCII value (the counter); see the bug below;</li>
 <li><code>write()</code> &mdash; parse a decimal number into the BASE register;</li>
 <li><code>ioctl()</code> &mdash; binary u32 access (read counter/base/heartbeat, set base) for programs that want exact values;</li>
-<li><code>poll()</code> — sleeps on the driver's wait queue and returns readable when the driver's software event flag is set; the handler sets that flag before it write-1-to-clears the hardware pending bit (<a href="ch16-interrupts.html#poll-vs-pending">Ch 16</a>).</li>
+<li><code>poll()</code> — sleeps on the driver's wait queue and returns readable when the driver's software event flag is set; the handler sets that flag before it write-1-to-clears the hardware pending bit (<a href="ch15-interrupts.html#poll-vs-pending">Ch 15</a>).</li>
 </ul></li>
 </ol>
 
@@ -515,12 +515,12 @@ return n;</code></pre>
 <div class="fact"><b>Verified on the board (Dec 26, 2026):</b> the attribute reads the live hardware &mdash; two reads two seconds apart returned 830 then 832, tracking the 1 Hz counter, and agreeing with <code>/dev/tkemp-counter</code>.</div>
 
 <h3 id="driver-load">How it ships and loads</h3>
-<p>The driver is built as a kernel module by the custom Yocto layer and installed under <code>/lib/modules/&lt;kernel-version&gt;/updates/</code>; a small systemd oneshot unit (<code>tkemp-counter-load.service</code>) runs <code>modprobe</code> at boot, ordered <i>after</i> <code>counter-overlay.service</code> &mdash; the overlay must create the device before the driver can bind to it. The packaging mechanism (why the module gets a versioned package name, how the unversioned <code>IMAGE_INSTALL</code> entry resolves) is explained in <a href="ch17-cookbook.html#step-driver">Ch 17, Step 14</a>.</p>
+<p>The driver is built as a kernel module by the custom Yocto layer and installed under <code>/lib/modules/&lt;kernel-version&gt;/updates/</code>; a small systemd oneshot unit (<code>tkemp-counter-load.service</code>) runs <code>modprobe</code> at boot, ordered <i>after</i> <code>counter-overlay.service</code> &mdash; the overlay must create the device before the driver can bind to it. The packaging mechanism (why the module gets a versioned package name, how the unversioned <code>IMAGE_INSTALL</code> entry resolves) is explained in <a href="ch16-cookbook.html#step-driver">Ch 16, Step 14</a>.</p>
 
 <div class="hyp"><b>Caution (stage 3, still open):</b> when BASE writes become DIP-switch gated, a rejected write must surface as an AXI error response (<code>BRESP</code> &ne; OKAY) from the fabric. How that error reaches Linux on this platform &mdash; an AXI SLVERR/DECERR becoming a RISC-V bus error/exception, versus an interconnect error-reporting path &mdash; is <b>not yet designed or verified</b>. Do not assume <code>writel()</code> "returns an error"; on most SoCs it does not, and the failure mode is architecture-specific. This is open question 5 in the register below.</div>
 
 <h2>Build/flash pipeline (now exercised end to end)</h2>
-<p>As of Dec 13 the whole pipeline has been run and the counter observed from Linux: edit the Libero design (Tcl scripts) &rarr; <b>fresh</b> project generation &rarr; synthesize &rarr; place-and-route &rarr; export a programming <code>.job</code> &rarr; flash with FPExpress on the thinkpad &rarr; the board reboots into the new design &rarr; read registers with <code>devmem2</code>, or now with the driver (<code>/dev/tkemp-counter</code>). Two traps that cost days &mdash; a silently re-used project and a forgotten HDL import &mdash; are documented in <a href="ch12-smartdesign-to-bitstream.html#fresh-project">Ch&nbsp;12</a>.</p>
+<p>As of Dec 13 the whole pipeline has been run and the counter observed from Linux: edit the Libero design (Tcl scripts) &rarr; <b>fresh</b> project generation &rarr; synthesize &rarr; place-and-route &rarr; export a programming <code>.job</code> &rarr; flash with FPExpress on the thinkpad &rarr; the board reboots into the new design &rarr; read registers with <code>devmem2</code>, or now with the driver (<code>/dev/tkemp-counter</code>). Two traps that cost days &mdash; a silently re-used project and a forgotten HDL import &mdash; are documented in <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch&nbsp;11</a>.</p>
 
 <h2 id="boot-chain">The boot chain: initramfs and in-place OS updates</h2>
 <p>Everything so far took one step for granted: after U-Boot runs <code>bootm go</code>, the kernel finds a root filesystem and starts <code>/sbin/init</code>. This section fills that gap: what an <b>initramfs</b> is, why this project embeds one in the kernel, and how the board replaces its whole root filesystem without an A/B partition scheme.</p>
@@ -544,7 +544,7 @@ return n;</code></pre>
 INITRAMFS_IMAGE_BUNDLE = "1"</code></pre>
 <ul>
 <li><code>INITRAMFS_IMAGE</code> names an image recipe &mdash; a <code>core-image</code> like any other, with <code>IMAGE_INSTALL = "busybox e2fsprogs-resize2fs"</code> &mdash; that produces the <code>cpio.gz</code>.</li>
-<li><code>INITRAMFS_IMAGE_BUNDLE = "1"</code> tells the kernel build to unpack that archive, point <code>CONFIG_INITRAMFS_SOURCE</code> at it and <b>rebuild the kernel with the archive embedded</b>. That is why the FIT image still has exactly one kernel node and no ramdisk node: the initramfs rides inside the kernel binary. (The recipe and the commands are <a href="ch17-cookbook.html#step-update">Ch 17, Step 13</a>.)</li>
+<li><code>INITRAMFS_IMAGE_BUNDLE = "1"</code> tells the kernel build to unpack that archive, point <code>CONFIG_INITRAMFS_SOURCE</code> at it and <b>rebuild the kernel with the archive embedded</b>. That is why the FIT image still has exactly one kernel node and no ramdisk node: the initramfs rides inside the kernel binary. (The recipe and the commands are <a href="ch16-cookbook.html#step-update">Ch 16, Step 13</a>.)</li>
 </ul>
 
 <h3 id="initramfs-proof">Proving it ran</h3>
@@ -626,19 +626,19 @@ INITRAMFS_IMAGE_BUNDLE = "1"</code></pre>
 <tr><td>1</td><td>Where does the FIC0 address decode live?</td><td><b>Resolved Dec 5</b> — interconnect core parameters (<a href="ch05-address-map.html">Ch 5</a>)</td></tr>
 <tr><td>2</td><td>How does the running Linux describe the FIC0 space?</td><td><b>Resolved Dec 5</b> — <code>fabric-bus@40000000</code> node; hardware/software maps agree exactly</td></tr>
 <tr><td>3</td><td>Which slave port / address range for the counter?</td><td><b>Resolved Dec 13</b> — slave 2, <code>0x60020000&ndash;0x60020470</code></td></tr>
-<tr><td>4</td><td>AXI4 vs. AXI4-Lite for the counter?</td><td><b>Resolved Dec 13</b> — full AXI4, burst-capable (<a href="ch09-axi-slave-protocol.html">Ch 9</a>)</td></tr>
+<tr><td>4</td><td>AXI4 vs. AXI4-Lite for the counter?</td><td><b>Resolved Dec 13</b> — full AXI4, burst-capable (<a href="ch08-axi-slave-protocol.html">Ch 8</a>)</td></tr>
 <tr><td>5</td><td>How do AXI write errors propagate to Linux on this platform?</td><td>Open — stage 3 design question</td></tr>
 <tr><td>6</td><td>What are MSS_LSRAM's extra 16 bits (80 vs 64)?</td><td><b>Resolved Dec 19</b> — write-strobe padding: 2 zero bits per byte (8 B × 2 = 16); ECC mode uses the bare AXI width (<a href="ch06-mss-lsram.html">Ch 6</a>, PF_SRAM_AHBL_AXI UG DS50003285B)</td></tr>
 <tr><td>7</td><td>Is the MSS-side AHB-Lite path to MSS_LSRAM wired in this design?</td><td><b>Resolved Dec 19</b> — no: MSS_LSRAM connects only <code>ACLK</code>, <code>ARESETN</code>, <code>AXI4_Slave</code> (<a href="ch06-mss-lsram.html">Ch 6</a>; <code>FIC_0_PERIPHERALS.tcl:241</code>)</td></tr>
 <tr><td>8</td><td>Where does the device tree physically live, and how does a change reach the board?</td><td><b>Resolved Dec 18</b> — inside the <code>fitImage</code> on p1; base DTB verified (five stock fabric children, no counter node); two application routes documented in <a href="#where-dt-lives">"Where the device tree physically lives"</a></td></tr>
-<tr><td>9</td><td>How does an OS update reach the board without an A/B partition scheme?</td><td><b>Resolved Dec 25</b> — embedded initramfs updater: HTTP download, sha256 verify, <code>dd</code> + <code>resize2fs</code>, <code>switch_root</code> (<a href="#boot-chain">"The boot chain"</a>; <a href="ch17-cookbook.html#step-update">Ch 17, Step 13</a>)</td></tr>
+<tr><td>9</td><td>How does an OS update reach the board without an A/B partition scheme?</td><td><b>Resolved Dec 25</b> — embedded initramfs updater: HTTP download, sha256 verify, <code>dd</code> + <code>resize2fs</code>, <code>switch_root</code> (<a href="#boot-chain">"The boot chain"</a>; <a href="ch16-cookbook.html#step-update">Ch 16, Step 13</a>)</td></tr>
 </table>
 
 <div class="nav">
 <a href="ch06-mss-lsram.html">← Chapter 6</a>
 <a class="home" href="index.html">⌂ Home</a>
 
-<a href="ch08-facts-commands.html">Chapter 8: Facts &amp; Commands →</a>
+<a href="ch08-axi-slave-protocol.html">Chapter 8: The AXI Slave Protocol →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>
 </div>

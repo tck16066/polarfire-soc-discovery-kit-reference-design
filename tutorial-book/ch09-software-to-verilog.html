@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 10 — From Software to Verilog — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 9 — From Software to Verilog — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -18,7 +18,7 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 10 — From Software to Verilog</h1>
+<h1>Chapter 9 — From Software to Verilog</h1>
 <p class="sub">The conceptual bridge: you have written C, drivers, and Linux code for years. Verilog is not a new language to learn — it is a different <i>kind</i> of description. This chapter is the bridge.</p>
 
 <h2>The one-sentence version</h2>
@@ -65,7 +65,7 @@ Verilog:   ┌─ always block A ─┐
            ├─ always block C ─┤  simultaneously
            └─ always block D ─┘  (parallel, independent)</div>
 
-<p>This is why the AXI protocol (Chapter 9) has <b>five independent channels</b> — read address, read data, write address, write data, write response. They are not "steps." They are five parallel conversations that happen to share the same clock. Your Verilog must handle each one independently.</p>
+<p>This is why the AXI protocol (Chapter 8) has <b>five independent channels</b> — read address, read data, write address, write data, write response. They are not "steps." They are five parallel conversations that happen to share the same clock. Your Verilog must handle each one independently.</p>
 
 <h2>The Verilog you will actually write — a preview</h2>
 <p>Here is the smallest possible piece of your counter, so you can see the shape of it. This is <b>not</b> the full design — it is the "register that holds a value and updates on a clock edge" primitive:</p>
@@ -95,8 +95,8 @@ endmodule</code></pre>
 <tr><td>The SmartDesign crossbar (<code>CoreAXI4INTERCONNECT</code>)</td><td>A pre-built Verilog module you instantiate — you do not write it, but it <i>is</i> Verilog inside</td></tr>
 <tr><td><code>FIC_0_PERIPHERALS.tcl</code></td><td>A text dump of a SmartDesign picture: which modules are instantiated and how their ports are connected</td></tr>
 <tr><td><code>FIC_0_CLK</code> → <code>ACLK</code> fan-out (Chapter 4)</td><td>A clock net: one clock signal wired to multiple modules' clock inputs</td></tr>
-<tr><td><code>ARESETN</code> (active-low reset)</td><td>The <code>rst_n</code> input in the preview above — the fabric reset net, driven by the reset generator in <code>CLOCKS_AND_RESETS</code>. It is held low from power-on until the PLL locks and device init finishes, and re-asserts whenever the SoC/fabric is reset; what drives it is in <a href="ch11-counter-hdl.html#reset-source">Ch 11</a>.</td></tr>
-<tr><td>AXI4 channels (Chapter 9)</td><td>Five parallel always-block conversations, each with its own VALID/READY handshake</td></tr>
+<tr><td><code>ARESETN</code> (active-low reset)</td><td>The <code>rst_n</code> input in the preview above — the fabric reset net, driven by the reset generator in <code>CLOCKS_AND_RESETS</code>. It is held low from power-on until the PLL locks and device init finishes, and re-asserts whenever the SoC/fabric is reset; what drives it is in <a href="ch10-counter-hdl.html#reset-source">Ch 10</a>.</td></tr>
+<tr><td>AXI4 channels (Chapter 8)</td><td>Five parallel always-block conversations, each with its own VALID/READY handshake</td></tr>
 <tr><td>The counter register at offset <code>0x00</code></td><td>A 32-bit <code>reg</code> that the AXI read channel returns when <code>ARADDR</code> matches</td></tr>
 </table>
 
@@ -106,12 +106,12 @@ endmodule</code></pre>
 <p>This is why the teaching protocol in Chapter 1 says "explain what a proposed command is meant to discover, and why it matters, before asking for it to be run." In hardware, you cannot "run and see" — you must <b>reason about the circuit first</b>, then verify it matches your intent. The same discipline applies to the Verilog: think about what the circuit does on every clock edge, then write it.</p>
 
 <h2>What to learn next</h2>
-<p>The circuit paradigm is the point of this chapter. Next comes the peripheral itself, line by line: <a href="ch11-counter-hdl.html">Ch&nbsp;11</a> (the counter peripheral in Verilog). Then the build steps: <a href="ch12-smartdesign-to-bitstream.html">Ch&nbsp;12</a> (SmartDesign to bitstream) and <a href="ch14-component-wrap.html">Ch&nbsp;14</a> (component wrap); the software half of the chain — device tree and platform driver — is in <a href="ch07-linux-side.html">Ch&nbsp;7</a> with recipes in <a href="ch17-cookbook.html">Ch&nbsp;17</a>.</p>
+<p>The circuit paradigm is the point of this chapter. Next comes the peripheral itself, line by line: <a href="ch10-counter-hdl.html">Ch&nbsp;10</a> (the counter peripheral in Verilog). Then the build steps: <a href="ch11-smartdesign-to-bitstream.html">Ch&nbsp;11</a> (SmartDesign to bitstream) and <a href="ch13-component-wrap.html">Ch&nbsp;13</a> (component wrap); the software half of the chain — device tree and platform driver — is in <a href="ch07-linux-side.html">Ch&nbsp;7</a> with recipes in <a href="ch16-cookbook.html">Ch&nbsp;16</a>.</p>
 <div class="nav">
-<a href="ch09-axi-slave-protocol.html">← Chapter 9</a>
+<a href="ch08-axi-slave-protocol.html">← Chapter 8</a>
 <a class="home" href="index.html">⌂ Home</a>
 
-<a href="ch11-counter-hdl.html">Chapter 11: The Counter Peripheral in Verilog →</a>
+<a href="ch10-counter-hdl.html">Chapter 10: The Counter Peripheral in Verilog →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>
 </div>

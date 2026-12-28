@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ch 12 — From SmartDesign to Bitstream — PolarFire FIC0/AXI Tutorial Book</title>
+<title>Ch 11 — From SmartDesign to Bitstream — PolarFire FIC0/AXI Tutorial Book</title>
 <link rel="stylesheet" href="book.css">
 <link rel="stylesheet" href="viewer.css">
 <style>
@@ -18,7 +18,7 @@ table th{background:var(--accent2)}
 </head>
 <body>
 <div class="wrap">
-<h1>Chapter 12 — From SmartDesign to Bitstream</h1>
+<h1>Chapter 11 — From SmartDesign to Bitstream</h1>
 <p class="sub">How a SmartDesign block diagram becomes a running design on the board, how your custom Verilog gets pulled in, and the two registration steps that fail with misleading errors. Grounded in the actual <code>MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl</code>.</p>
 
 <h2>The big picture — five stages</h2>
@@ -91,7 +91,7 @@ import_files -library work -hdl_source hdl/counter_axi_slave.v</code></pre>
 <div class="hyp"><b>Mandatory, and the error is a liar.</b> If you add a new .v and forget this line, <code>create_hdl_core</code> fails with <i>"You must specify either the 'file' parameter or the 'vendor', 'library', 'name' and 'version' parameters or the 'empty' parameter"</i> — which sounds like a syntax problem in your Tcl but actually means <b>"I can't find your file"</b>. If you see that message, check the import list first.</div>
 
 <h3>Step 2b: Wrap the module as a component — <code>create_hdl_core</code> + <code>hdl_core_add_bif</code></h3>
-<p>See <a href="ch14-component-wrap.html">Chapter 14</a> for the full recipe. In short: one Tcl file per component in <code>script_support/components/</code> that declares the module and its ports, <i>and a matching <code>source</code> line</i> in <code>MPFS_DISCOVERY_KIT_recursive.tcl</code> — otherwise the component Tcl simply never runs. Three files must agree:</p>
+<p>See <a href="ch13-component-wrap.html">Chapter 13</a> for the full recipe. In short: one Tcl file per component in <code>script_support/components/</code> that declares the module and its ports, <i>and a matching <code>source</code> line</i> in <code>MPFS_DISCOVERY_KIT_recursive.tcl</code> — otherwise the component Tcl simply never runs. Three files must agree:</p>
 <div class="diagram">script_support/hdl/counter_axi_slave.v        the RTL
 script_support/hdl_source.tcl                 import_files  (so the file is IN the project)
 script_support/components/COUNTER_AXI_SLAVE.tcl   create_hdl_core + hdl_core_add_bif
@@ -169,11 +169,11 @@ export_fpe_job $project_name $jobPath $components $gUseSPI
 <div class="fact"><b>Meta-lesson for the reader:</b> every wrong belief above was supported by <i>some</i> observation. What killed them was changing the <b>instrument</b> — reading a different address, adding a signature slave, grepping the netlist — not re-reading the same evidence harder. When a debugging loop stops producing new information, the next question is always "what new measurement would discriminate these hypotheses?"</div>
 
 <h2>What to learn next</h2>
-<p>The build pipeline is complete (this chapter). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch17-cookbook.html">Ch&nbsp;17</a>). Stage&nbsp;3 — DIP-switch gating with <code>SLVERR</code> — remains the open design question (see <a href="ch09-axi-slave-protocol.html">Ch&nbsp;9</a>).</p>
+<p>The build pipeline is complete (this chapter). Next is the software half of the chain: the <a href="ch07-linux-side.html">device tree</a> and the <a href="ch07-linux-side.html#the-driver">platform driver</a> (theory in <a href="ch07-linux-side.html">Ch&nbsp;7</a>; recipes in <a href="ch16-cookbook.html">Ch&nbsp;16</a>). Stage&nbsp;3 — DIP-switch gating with <code>SLVERR</code> — remains the open design question (see <a href="ch08-axi-slave-protocol.html">Ch&nbsp;8</a>).</p>
 <div class="nav">
-<a href="ch11-counter-hdl.html">← Chapter 11</a>
+<a href="ch10-counter-hdl.html">← Chapter 10</a>
 <a class="home" href="index.html">⌂ Home</a>
-<a href="ch13-ip-reality-platform-bus.html">Chapter 13: IP Reality & Platform Bus →</a>
+<a href="ch12-ip-reality-platform-bus.html">Chapter 12: IP Reality & Platform Bus →</a>
 </div>
 <footer><a class="top" href="index.html">↑ Back to index</a></footer>
 </div>

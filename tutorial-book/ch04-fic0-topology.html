@@ -191,8 +191,8 @@ MSS internal bus → DDR controller, peripherals, etc.</div>
 <tr><td><b><a href="glossary.html#dma">DMA_INITIATOR</a></b></td><td>DMA's data-mover (AXI master for transfers)</td><td>AXI master (data path)</td><td>Subsystem's <code>AXI4mslave0</code> → MSS target</td></tr>
 <tr><td><b><a href="glossary.html#fic0-initiator">FIC0_INITIATOR</a></b></td><td><a href="glossary.html#coreaxi4interconnect"><code>CoreAXI4INTERCONNECT 2.9.100</code></a> (the crossbar)</td><td>AXI interconnect</td><td>Master0 ← CPU; slave0/1 → targets</td></tr>
 <tr><td><b><a href="glossary.html#mss-lsram">MSS_LSRAM</a></b></td><td><a href="glossary.html#pf-sram-ahbl-axi"><code>PF_SRAM_AHBL_AXI</code></a> (20 KiB fabric <a href="glossary.html#lsram">SRAM</a>)</td><td>AXI target (memory)</td><td>Interconnect slave1 @ <code>0x60000000</code></td></tr>
-<tr><td><b>COUNTER_AXI_SLAVE</b> <i>(ours, added Dec 13)</i></td><td>Our ~200-line Verilog register file, wrapped as a component (<a href="ch14-component-wrap.html">Ch 14</a>)</td><td>AXI target (registers)</td><td>Interconnect slave2 @ <code>0x60020000</code></td></tr>
-<tr><td><b>DEBUG_SLAVE</b> <i>(ours, diagnostic)</i></td><td>A ~130-line "always answers 0xCAFEBABE" slave &mdash; the logic-analyzer trick that proved the design was loaded (<a href="ch15-testing.html">Ch 15</a>)</td><td>AXI target (registers)</td><td>Interconnect slave3 @ <code>0x60030000</code></td></tr>
+<tr><td><b>COUNTER_AXI_SLAVE</b> <i>(ours, added Dec 13)</i></td><td>Our ~200-line Verilog register file, wrapped as a component (<a href="ch13-component-wrap.html">Ch 13</a>)</td><td>AXI target (registers)</td><td>Interconnect slave2 @ <code>0x60020000</code></td></tr>
+<tr><td><b>DEBUG_SLAVE</b> <i>(ours, diagnostic)</i></td><td>A ~130-line "always answers 0xCAFEBABE" slave &mdash; the logic-analyzer trick that proved the design was loaded (<a href="ch14-testing.html">Ch 14</a>)</td><td>AXI target (registers)</td><td>Interconnect slave3 @ <code>0x60030000</code></td></tr>
 </table>
 
 <div class="hyp"><b>Caution:</b> configured ≠ connected. The interconnect has 32 <i>configured</i> slave interfaces (with address ranges and permissions), but only slave0 and slave1 are actually <i>wired</i> to components in this SmartDesign. The other 30 are spare capacity.</div>
@@ -200,13 +200,13 @@ MSS internal bus → DDR controller, peripherals, etc.</div>
 <h2>Where the counter went (done Dec 13)</h2>
 <p>The predicted approach was correct, with one surprise. The five steps as actually executed:</p>
 <ol>
-<li>Wrote the <a href="glossary.html#axi">AXI</a>-slave RTL (<a href="ch09-axi-slave-protocol.html">Ch 9</a>, <a href="ch15-testing.html">Ch 15</a>) — full AXI4, not Lite, and burst-capable.</li>
-<li>Wrapped it as a component with <code>create_hdl_core</code> + <code>hdl_core_add_bif</code> (<a href="ch14-component-wrap.html">Ch 14</a>) and registered the new HDL in <code>script_support/hdl_source.tcl</code> — the step that is easy to forget and fails with a misleading error.</li>
+<li>Wrote the <a href="glossary.html#axi">AXI</a>-slave RTL (<a href="ch08-axi-slave-protocol.html">Ch 8</a>, <a href="ch14-testing.html">Ch 14</a>) — full AXI4, not Lite, and burst-capable.</li>
+<li>Wrapped it as a component with <code>create_hdl_core</code> + <code>hdl_core_add_bif</code> (<a href="ch13-component-wrap.html">Ch 13</a>) and registered the new HDL in <code>script_support/hdl_source.tcl</code> — the step that is easy to forget and fails with a misleading error.</li>
 <li>Instantiated it in <code>FIC_0_PERIPHERALS.tcl</code> and connected its interface to interconnect port <code>AXI4mslave2</code>.</li>
 <li>Gave that port the range <code>0x60020000&ndash;0x60020470</code> in <code>FIC0_INITIATOR.tcl</code> (it already had one in the reference design — we reused it) and bumped <code>NUM_SLAVES</code>.</li>
-<li><a href="glossary.html#device-tree">Device-tree</a> node and platform driver: done (overlay at boot; driver in <a href="ch07-linux-side.html#the-driver">Ch&nbsp;7</a>, recipe in <a href="ch17-cookbook.html">Ch&nbsp;17</a>).</li>
+<li><a href="glossary.html#device-tree">Device-tree</a> node and platform driver: done (overlay at boot; driver in <a href="ch07-linux-side.html#the-driver">Ch&nbsp;7</a>, recipe in <a href="ch16-cookbook.html">Ch&nbsp;16</a>).</li>
 </ol>
-<p>The surprise: the design <i>did</i> build and run, but for two days the chip kept running an <b>old</b> design because the build flow re-used the last saved project instead of regenerating from the edited files. See <a href="ch12-smartdesign-to-bitstream.html#fresh-project">Ch 12</a> &mdash; it is the single most expensive lesson in this book.</p>
+<p>The surprise: the design <i>did</i> build and run, but for two days the chip kept running an <b>old</b> design because the build flow re-used the last saved project instead of regenerating from the edited files. See <a href="ch11-smartdesign-to-bitstream.html#fresh-project">Ch 11</a> &mdash; it is the single most expensive lesson in this book.</p>
 
 <div class="nav">
 <a href="ch03-smartdesign.html">← Chapter 3</a>
