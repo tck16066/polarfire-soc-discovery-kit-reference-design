@@ -168,9 +168,15 @@ module counter_axi_slave_burst_tb;
         $display("Test 2: single-beat read LEN=0 @0x04 (expect 1 beat)");
         axi_read_burst(8'h33, 32'h04, 8'd0);
 
-        // Test 3: LEN=3 spans 0x00,04,08,0C — 0x08 is unmapped but must not hang
+        // Test 3: LEN=3 spans 0x00,04,08,0C — all four registers; the burst must complete with RLAST on the last beat
         $display("Test 3: burst read LEN=3 @0x00 (expect 4 beats, RLAST on last)");
         axi_read_burst(8'h44, 32'h00, 8'd3);
+
+        // Test 3b: LEN=3 spanning unmapped offsets (0x10,0x14,0x18) must not
+        //          hang. The RTL answers unmapped burst beats with OKAY + 0; only
+        //          a single-beat read of an unmapped offset raises SLVERR.
+        $display("Test 3b: burst read LEN=3 @0x0C spanning unmapped 0x10+ (expect 4 beats, all OKAY)");
+        axi_read_burst(8'h55, 32'h0C, 8'd3);
 
         if (errors == 0) $display("=== ALL BURST TESTS PASSED ===");
         else             $display("=== %0d BURST TEST FAILURES ===", errors);
