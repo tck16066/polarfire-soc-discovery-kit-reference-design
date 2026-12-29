@@ -372,3 +372,27 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   (user-owned kernel/DT territory). (4) Lane pin candidates (clk J11-8/9,
   data 2/3+5/6) to cross-check against UG Table 7-5 during M1 (lane balls
   still schematic-unconfirmed).
+- 2026-12-29 (J11 pinout cross-check + J45/J46 correction):
+  Cross-checked external review's J11 pinout against spec §2.2 (verbatim UG
+  Table 7-5 transcription): lane pins CONFIRMED — 2/3 = B11/C11 (RX0±),
+  5/6 = A10/B10 (RX1±), 8/9 = B12/A12 (CLK±), all Bank 1; GND 1/4/7/10 OK.
+  Three errors in the external review: pin 15 = 3.3 V camera power (NOT
+  GND); pin 12 = Y17 CAM_GPIO (NOT NC); pin 11 = Y14 CAM_EN (not CAM_GPIO).
+  Still open (spec §11 caveat): pair polarity + signal<->ball order for pins
+  2-14 remain silkscreen-inferred — confirm vs kit schematic before locking
+  PDC; the external review repeats the same inference layer, does not
+  resolve it.
+  CORRECTION TO OUR OWN EARLIER FRAMING: UG §2.2.1 (spec §2.3) documents
+  J45 pins 2-3 = 2.5 V as "MIPI RX and Ethernet operation" (pins 1-2 =
+  3.3 V = "RPi GPIO and mikroBUS", board default); J46 (VDDAUX1) must
+  match. "Move J45+J46 to 2.5 V before first MIPI power-up" is a DOCUMENTED
+  M1 PREREQUISITE, not merely a fallback-if-lock-fails step. M0 is
+  unaffected either way (SCCB = Bank 0 fixed 1.8 V; camera power = pin 15
+  direct 3.3 V — both independent of J45). Side effect per UG: the same
+  rail feeds RPi 40-pin header + mikroBUS, dropping them to 2.5 V logic —
+  documented acceptable for bring-up (nothing else connected; M1 rewiring
+  frees the RPi-header I2C anyway). USER ACTION: physically move J45+J46
+  shunts to pins 2-3 before the M1 lane-live image is powered.
+  Also adopted: power-cycle Y14 (CAM_EN) low-to-high before re-running
+  sensor init (IMX477 state-machine lockup risk) — reinforces the
+  Linux-controllable fabric GPIO planned for Y14 in M1.
