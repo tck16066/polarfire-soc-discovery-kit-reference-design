@@ -8,6 +8,7 @@
 //
 // Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
 //            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
+//            0x10-0x20 MBX0..MBX4 (RW, general-purpose debug mailboxes; byte-strobed writes)
 //
 // Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
 // the final beat. Unmapped single-beat reads -> SLVERR; burst filler -> OKAY/0.
@@ -74,6 +75,11 @@ module counter_axi_slave (
     localparam [7:0] REG_BASE       = 8'h04;
     localparam [7:0] REG_IRQ_STATUS = 8'h08;   // IRQ pending (RO; write-1-to-clear)
     localparam [7:0] REG_HEARTBEAT  = 8'h0C;
+    localparam [7:0] REG_MBX0       = 8'h10;   // general-purpose debug mailboxes (RW scratch)
+    localparam [7:0] REG_MBX1       = 8'h14;
+    localparam [7:0] REG_MBX2       = 8'h18;
+    localparam [7:0] REG_MBX3       = 8'h1C;
+    localparam [7:0] REG_MBX4       = 8'h20;
     localparam [1:0] RESP_OKAY   = 2'b00;
     localparam [1:0] RESP_SLVERR = 2'b10;   // AXI: SLVERR=10 (2'b01 is EXOKAY)
 
@@ -91,6 +97,7 @@ module counter_axi_slave (
     reg [31:0] counter;
     reg [31:0] heartbeat;
     reg [31:0] base;
+    reg [31:0] mbx0, mbx1, mbx2, mbx3, mbx4; // debug mailboxes (RW scratch, reset+written in write path)
     reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
@@ -148,6 +155,11 @@ module counter_axi_slave (
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
                     REG_IRQ_STATUS: begin r_data <= {31'd0, irq_pending}; r_resp <= RESP_OKAY; end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
+                    REG_MBX0:      begin r_data <= mbx0; r_resp <= RESP_OKAY;   end
+                    REG_MBX1:      begin r_data <= mbx1; r_resp <= RESP_OKAY;   end
+                    REG_MBX2:      begin r_data <= mbx2; r_resp <= RESP_OKAY;   end
+                    REG_MBX3:      begin r_data <= mbx3; r_resp <= RESP_OKAY;   end
+                    REG_MBX4:      begin r_data <= mbx4; r_resp <= RESP_OKAY;   end
                     default:       begin r_data <= 32'd0;
                                          r_resp <= r_issingle ? RESP_SLVERR : RESP_OKAY; end
                 endcase
@@ -187,6 +199,7 @@ module counter_axi_slave (
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             wr_busy <= 1'b0; w_addr <= 32'd0; wid_latch <= 8'd0; base <= 32'd0;
+            mbx0 <= 32'd0; mbx1 <= 32'd0; mbx2 <= 32'd0; mbx3 <= 32'd0; mbx4 <= 32'd0;
             w_start_ok <= 1'b1;
             b_valid <= 1'b0; b_resp <= RESP_OKAY; bid_r <= 8'd0; buser_r <= 1'b0;
         end else begin
@@ -198,7 +211,12 @@ module counter_axi_slave (
                 w_start_ok <= (AWADDR[7:0] == REG_COUNTER)    ||
                               (AWADDR[7:0] == REG_BASE)       ||
                               (AWADDR[7:0] == REG_IRQ_STATUS) ||
-                              (AWADDR[7:0] == REG_HEARTBEAT);
+                              (AWADDR[7:0] == REG_HEARTBEAT)  ||
+                              (AWADDR[7:0] == REG_MBX0)       ||
+                              (AWADDR[7:0] == REG_MBX1)       ||
+                              (AWADDR[7:0] == REG_MBX2)       ||
+                              (AWADDR[7:0] == REG_MBX3)       ||
+                              (AWADDR[7:0] == REG_MBX4);
                 wr_busy    <= 1'b1;
             end
 
@@ -209,6 +227,36 @@ module counter_axi_slave (
                     if (WSTRB[1]) base[15:8]  <= WDATA[15:8];
                     if (WSTRB[2]) base[23:16] <= WDATA[23:16];
                     if (WSTRB[3]) base[31:24] <= WDATA[31:24];
+                end
+                if (w_addr[7:0] == REG_MBX0) begin
+                    if (WSTRB[0]) mbx0[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) mbx0[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) mbx0[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) mbx0[31:24] <= WDATA[31:24];
+                end
+                if (w_addr[7:0] == REG_MBX1) begin
+                    if (WSTRB[0]) mbx1[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) mbx1[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) mbx1[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) mbx1[31:24] <= WDATA[31:24];
+                end
+                if (w_addr[7:0] == REG_MBX2) begin
+                    if (WSTRB[0]) mbx2[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) mbx2[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) mbx2[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) mbx2[31:24] <= WDATA[31:24];
+                end
+                if (w_addr[7:0] == REG_MBX3) begin
+                    if (WSTRB[0]) mbx3[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) mbx3[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) mbx3[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) mbx3[31:24] <= WDATA[31:24];
+                end
+                if (w_addr[7:0] == REG_MBX4) begin
+                    if (WSTRB[0]) mbx4[7:0]   <= WDATA[7:0];
+                    if (WSTRB[1]) mbx4[15:8]  <= WDATA[15:8];
+                    if (WSTRB[2]) mbx4[23:16] <= WDATA[23:16];
+                    if (WSTRB[3]) mbx4[31:24] <= WDATA[31:24];
                 end
                 w_addr <= w_addr + 32'd4;
                 if (WLAST) begin

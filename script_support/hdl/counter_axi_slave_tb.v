@@ -1,7 +1,7 @@
 // counter_axi_slave_tb.v
 // Testbench for counter_axi_slave.v (full AXI4)
 // Verifies: reset behavior, counter increment, AXI read/write transactions,
-//           ID echo, RLAST, byte strobes.
+//           ID echo, RLAST, byte strobes, debug mailboxes (RW scratch).
 
 `timescale 1ns/1ps
 
@@ -274,9 +274,10 @@ module counter_axi_slave_tb;
 
         // ---------------------------------------------------------------------
         // Test 4: Invalid address (should return SLVERR)
+        // NOTE: 0x10 is now MBX0 (valid) — unmapped probe moved to 0x24.
         // ---------------------------------------------------------------------
-        $display("Test 4: Invalid address (offset 0x10, should return SLVERR)");
-        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        $display("Test 4: Invalid address (offset 0x24, should return SLVERR)");
+        axi_read(8'h00, 32'h24, read_data, read_resp, read_id, read_last);
         if (read_resp !== 2'b10) begin
             $display("  FAIL: Read response should be SLVERR (10), got %b", read_resp);
             errors = errors + 1;
@@ -284,7 +285,7 @@ module counter_axi_slave_tb;
             $display("  PASS: Read response = SLVERR");
         end
 
-        axi_write(8'h00, 32'h10, 32'h12345678, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h24, 32'h12345678, 4'b1111, write_resp, write_id);
         if (write_resp !== 2'b10) begin
             $display("  FAIL: Write response should be SLVERR (10), got %b", write_resp);
             errors = errors + 1;
@@ -387,6 +388,71 @@ module counter_axi_slave_tb;
             errors = errors + 1;
         end else begin
             $display("  PASS: Counter stable (1 Hz increment confirmed)");
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 8: Debug mailboxes MBX0..MBX4 (0x10-0x20, RW scratch)
+        // ---------------------------------------------------------------------
+        $display("Test 8: Mailboxes (reset value, write/readback)");
+        // MBX3 untouched -> reads 0 after reset, OKAY
+        axi_read(8'h00, 32'h1C, read_data, read_resp, read_id, read_last);
+        if (read_resp !== 2'b00 || read_data !== 32'd0) begin
+            $display("  FAIL: MBX3 should read 0/OKAY after reset (resp %b data 0x%08h)", read_resp, read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX3 = 0 after reset, response OKAY");
+        end
+        // Distinct patterns, full-word writes; MBX3 left untouched
+        axi_write(8'h00, 32'h10, 32'hDEADBEEF, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h14, 32'h01020304, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h18, 32'hCAFEBABE, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h20, 32'hA5A55A5A, 4'b1111, write_resp, write_id);
+        if (write_resp !== 2'b00) begin
+            $display("  FAIL: Mailbox write response should be OKAY (00), got %b", write_resp);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: Mailbox writes returned OKAY");
+        end
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'hDEADBEEF) begin
+            $display("  FAIL: MBX0 should be 0xDEADBEEF, got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h14, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'h01020304) begin
+            $display("  FAIL: MBX1 should be 0x01020304, got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'hCAFEBABE) begin
+            $display("  FAIL: MBX2 should be 0xCAFEBABE, got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h1C, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'd0) begin
+            $display("  FAIL: MBX3 (untouched) should still read 0, got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h20, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'hA5A55A5A) begin
+            $display("  FAIL: MBX4 should be 0xA5A55A5A, got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 9: Byte strobe on a mailbox (MBX0 partial write)
+        // ---------------------------------------------------------------------
+        $display("Test 9: Mailbox byte strobe (partial write to MBX0)");
+        // MBX0 = 0xDEADBEEF; write 0x11223344 with WSTRB=0011 -> only bytes 0-1 update
+        axi_write(8'h00, 32'h10, 32'h11223344, 4'b0011, write_resp, write_id);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'hDEAD3344) begin
+            $display("  FAIL: Partial write should give 0xDEAD3344, got 0x%08h", read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: Mailbox byte strobe honored (0xDEAD3344)");
         end
         $display("");
 

@@ -290,3 +290,15 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   SmartDebug-over-JTAG); IMX477 needs an SCCB init sequence before any
   MIPI traffic (CoreI2C-to-J11 rewiring candidate; probe retires, freeing
   T21/T20); decoder IP VLNV/fetch recon in flight.
+- 2026-12-29 (debug mailboxes): user directed extending the counter driver
+  with general-purpose mailbox registers as debug aids. RTL: counter_axi_slave.v
+  gains MBX0..MBX4 = 5x32-bit RW scratch registers @ 0x10-0x20 (byte-strobed
+  writes, reset-to-0; read case + w_start_ok extended). DT reg window is 0x470
+  bytes -> no device-tree change needed. TB: Test 4 invalid-address probe moved
+  0x10 -> 0x24 (0x10 is now valid); new Test 8 (reset value, distinct-pattern
+  write/readback x5, untouched-MBX3 check) + Test 9 (byte strobe: 0xDEADBEEF +
+  WSTRB=0011 -> 0xDEAD3344). Sim gate (iverilog -g2005): ALL TESTS PASSED, 9 tests.
+  Driver (meta-tkemp): sysfs mbx0..mbx4, hex show / kstrtouint base-0 store.
+  Deploy order constraint: new fabric MUST be flashed before the new driver
+  (reading 0x10 on the old fabric = AXI SLVERR -> potential RISC-V load fault).
+  Build 3 (mailbox fabric) + bitbake prebuild kicked off in parallel on Xeon.
