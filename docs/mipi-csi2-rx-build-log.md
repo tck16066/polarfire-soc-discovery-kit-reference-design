@@ -265,3 +265,15 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   Side finding: headless core download works — PF_OSC/PF_CCC/CORERESET/
   PFSOC_INIT_MONITOR fetched automatically during synth (the Milestone-1
   fetch path, no catalog-update step needed). Build 2: [pending]
+- 2026-12-29 (build 2 + flash + verify): Build 2 from 253a4d1 — all stages
+  rc=0: synth 13:34-13:39, P&R 13:39-14:19 (40 min), FPE 14:19-15:02 (43 min).
+  Job 5,821,461 B, entire-bitstream digest bb3aef46...; post-synth check
+  grep -c camera_probe build_synth.log = 7 (probe elaborated).
+  Flash ~15:04 via thinkpad FPExpress: FLASH OK (PROGRAM PASSED). Prior job
+  backed up to ~/fpga/MPFS_DISCOVERY.job.bak-1229; rollback = basecounter.job.
+  Board verification (post-reset): up 1 min, /dev/tkemp-counter present,
+  sysfs counter=123 and registered in dmesg ("tkemp-counter registered
+  phys 0x60020000") — fabric loads from sNVM; counter + AXI path intact after
+  the OR2_LED3/4 excision. Probe ran at configuration; LED3/LED4 hold the
+  latched result (physical readout — pending user observation).
+  Milestone 0 hardware verdict: [pending LED read]
