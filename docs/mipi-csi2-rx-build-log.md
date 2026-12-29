@@ -415,3 +415,33 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   of staged cores, CoreI2C rewire to T21/T20, Y14 GPIO driver, decoder
   integration). J45/J46 -> 2.5 V shunt move still queued for user before
   M1 lane-live power-up.
+- 2026-12-29 (M1 prep - vault mechanics + core prefetch path):
+  J45/J46 shunts moved to 2-3 (2.5 V) by user; board power-cycled (clean
+  poweroff + smart plug per board-ops protocol; ping/ssh/uart all confirmed
+  down before plug-off). Boot verified after move: counter alive, mbx0-4
+  present, mbx0 reset 0x00000000, mbx2 write/readback 0x01020304 OK, dmesg
+  registration clean, no SSH host-key churn (keys persisted on new rootfs).
+  Vault mechanics mapped: Libero resolves IP from ~/.actel/vault (user) +
+  ~/microchip/common/vault (install-shared), identical layout
+  Components/<Vendor>/<Library>/<Name>/<Version>/{pkg,p<N>,fs} + index.xml
+  catalog. COREI2C et al already installed; NO MIPI/SolutionCore cores
+  present in either vault.
+  Standalone acttclsh (bin64) runs once LD_LIBRARY_PATH includes
+  Designer/lib64 (the ksh wrapper only presets that; /bin/ksh absent on
+  Fedora), but it is a plain TCL shell - download_core is NOT available
+  outside the Libero build environment. Build-3 log proves download_core
+  works headlessly in-build: "Core ... was successfully downloaded" for
+  every core (wildcard VLNVs resolve to concrete versions).
+  => M1 core install path: 4 pinned download_core lines added to the
+  ROOT.tcl try{} block (fab8ee8): mipicsi2rxdecoderPF:6.0.0,
+  MIPI_TRAINING_LITE:1.0.0, VDMA:1.0.0 (-location .../DirectCore),
+  PF_IOD_GENERIC_RX:2.1.110 (-location .../SgCore). Versions match the
+  staged+validated zips in ~/fpga/mipi_cores_staging (manual vault-install
+  fallback if a fetch ever fails; try{} means a failed fetch surfaces as a
+  component-generation error, never a silent bad bitstream).
+  Video-kit decoder configurator params (their RAW10 4-lane reference):
+  g_DATAWIDTH:10 g_FIFO_SIZE:12 g_FORMAT:0 g_INPUT_DATA_INVERT:0
+  g_LANE_WIDTH:4 g_NO_OF_VC:1 g_NUM_OF_PIXELS:1 - to be adapted to 2-lane
+  RAW8 per spec during integration.
+  Next: M1 integration - decoder + companion component TCLs, CoreI2C rewire
+  to T21/T20, permanent Y14 CAM_EN drive, lane PDC, sim gate, build.
