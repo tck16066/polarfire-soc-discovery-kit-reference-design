@@ -277,3 +277,16 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   the OR2_LED3/4 excision. Probe ran at configuration; LED3/LED4 hold the
   latched result (physical readout — pending user observation).
   Milestone 0 hardware verdict: [pending LED read]
+- 2026-12-29 (milestone 0 verdict): board photo + user readout — LED3 solid
+  amber, LED4 dark => PROBE PASS. Camera ACKed SCCB 0x1A only during the
+  CAM_EN=1 trial. Confirms: (1) CAM_EN gates the camera power rail (the
+  pin-15 switched-rail hypothesis, now measured-by-function), (2) IMX477
+  alive and ACKing at 0x1A, (3) SCCB physical layer good end-to-end incl.
+  the inferred J11 signal<->ball mapping (Y14/T21/T20), (4) LED4 dark rules
+  out a stuck-low bus (a false-ACK artifact would have latched both LEDs).
+  MILESTONE 0 COMPLETE — no multimeter required at any point.
+  Open for milestone 1: J45/J46 shunt position (user); decoder-CSRs
+  observation channel (platform driver = user-owned scope call, or
+  SmartDebug-over-JTAG); IMX477 needs an SCCB init sequence before any
+  MIPI traffic (CoreI2C-to-J11 rewiring candidate; probe retires, freeing
+  T21/T20); decoder IP VLNV/fetch recon in flight.
