@@ -45,8 +45,8 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {LED2} -port_direction {OUT
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED3} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED4} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_EN} -port_direction {OUT}
-sd_create_scalar_port -sd_name ${sd_name} -port_name {SCL} -port_direction {INOUT} -port_is_pad {1}
-sd_create_scalar_port -sd_name ${sd_name} -port_name {SDA} -port_direction {INOUT} -port_is_pad {1}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {SCL} -port_direction {INOUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {SDA} -port_direction {INOUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED5} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED6} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED7} -port_direction {OUT}

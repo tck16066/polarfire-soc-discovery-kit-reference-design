@@ -252,3 +252,16 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   CAMERA_PROBE.tcl, top SD (3 pad ports + instance + 8 connections), CAM_PROBE
   PDC + both root-Tcl lists, SWITCH2 pull-up, RTL header pin-map fix.
   Commit + build: [pending]
+- 2026-12-29 (build 1 + fix): committed c1577e4, pushed (ls-remote verified).
+  Build 1 (fresh project, ~13:29): synth FAILED at top-SD generation —
+  "Non PAD pin 'CAMERA_PROBE:scl' is not allowed to connect to top level PAD
+  port" (KIT.tcl:247). Rule: top-level ports declared -port_is_pad {1} are
+  true PAD ports and reject non-PAD instance-pin connections; the LED3/LED4
+  and CAM_EN precedent is plain ports promoted by auto_promote_pad_pins
+  -promote_all 1 (cam_en connection on the prior line succeeded, proving the
+  plain-port shape). Fix: drop -port_is_pad from SCL/SDA (plain INOUT ports;
+  connections + PDC unchanged). PNR/FPE errors were downstream of the synth
+  failure; no new .job exported (Dec-27 job intact = rollback safe).
+  Side finding: headless core download works — PF_OSC/PF_CCC/CORERESET/
+  PFSOC_INIT_MONITOR fetched automatically during synth (the Milestone-1
+  fetch path, no catalog-update step needed). Build 2: [pending]
