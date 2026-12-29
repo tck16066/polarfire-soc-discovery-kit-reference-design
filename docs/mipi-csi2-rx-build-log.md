@@ -396,3 +396,22 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   Also adopted: power-cycle Y14 (CAM_EN) low-to-high before re-running
   sensor init (IMX477 state-machine lockup risk) — reinforces the
   Linux-controllable fabric GPIO planned for Y14 in M1.
+- 2026-12-29 17:35 (mailbox milestone — hardware verification PASS):
+  Build 3 (counter slave + MBX0-4): all stages rc=0 (synth 6 min, P&R 41 min,
+  FPE 43 min; job 5,820,391 B @ 17:25:33). Flashed 17:29:22 (PROGRAM PASSED,
+  1:30 elapsed); board auto-rebooted; counter alive => new fabric healthy.
+  OTA deploy (tkemp-counter-deploy.sh): marker sha256 match, /dev/tkemp-
+  counter present, clean END 17:33:40.
+  Board verification (17:35 Xeon / 22:35 board): sysfs attrs now include
+  mbx0..mbx4; counter regression 231->233 monotonic; write/readback exact on
+  all five (CAFEBABE / DEADBEEF / 01020304 / A5A55A5A / 12345678); modinfo
+  description ends "/HEARTBEAT/MBX0-4" (new module confirmed).
+  Note: board SSH host key changed after re-image — new rootfs regenerates
+  host keys at first boot (not persisted in image). Xeon accepted the new
+  ED25519 key during deploy; Mac known_hosts refreshed; stored fingerprint
+  SHA256:wlaxv8gCvThBuHghtye+WaLlgowQC045vwFREFsNDKI matches the announced
+  board key. Benign, expected.
+  Debug-infrastructure milestone CLOSED. Next: Milestone 1 (vault install
+  of staged cores, CoreI2C rewire to T21/T20, Y14 GPIO driver, decoder
+  integration). J45/J46 -> 2.5 V shunt move still queued for user before
+  M1 lane-live power-up.
