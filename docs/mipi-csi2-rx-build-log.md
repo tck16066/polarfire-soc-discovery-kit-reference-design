@@ -354,3 +354,21 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   IMX334_IF_TOP + CORERXIODBITALIGN_C1 + CAM_IOD_TIP_TOP blocks; decoder
   params g_DATAWIDTH:10 / g_FIFO_SIZE:12 / g_LANE_WIDTH:4 (theirs, RAW10
   4-lane — adapt to our 2-lane RAW8 target per UG tested-sources).
+- 2026-12-29 (milestone 1 integration requirement + external review reconciliation):
+  REQUIREMENT: J11-11 (Y14, CAM_EN) must remain driven when camera_probe
+  retires — the probe drives it high and the camera only ACKs with it high
+  (M0, hardware-verified). M1 integration must include a permanent driver
+  for Y14; preferred: a Linux-controllable fabric GPIO so the sensor can be
+  power-cycled before init.
+  External-review cross-checks: (1) "mainline has imx477.c" is WRONG —
+  verified against torvalds/linux master: drivers/media/i2c contains
+  imx471 but NOT imx477, and no Kconfig entry. Real sources = RPi
+  downstream rpi-5.10.y (IMX477_XCLK_FREQ=24000000 confirmed in source,
+  2-lane enforcement confirmed at probe-attach) + radxa BSP, both staged.
+  (2) MSS_I2C_1-to-fabric routing unnecessary — design already has CoreI2C
+  @ 0x40000200 = /dev/i2c-1; repointing its pins = 2 KIT.tcl lines + PDC.
+  (3) Full V4L2 stack path (kernel sensor driver + CSI-RX/VDMA kernel
+  drivers + DT overlay + media-ctl) = later option, outside M1 scope
+  (user-owned kernel/DT territory). (4) Lane pin candidates (clk J11-8/9,
+  data 2/3+5/6) to cross-check against UG Table 7-5 during M1 (lane balls
+  still schematic-unconfirmed).
