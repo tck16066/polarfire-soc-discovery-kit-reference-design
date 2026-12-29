@@ -324,3 +324,18 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   master needed.
   Next: pre-fetch core zips to /tmp (vault install after build 3), clone the
   video-kit repo for the IMX477 init sequence + capture-path reference.
+- 2026-12-29 (milestone 1 prep — prefetch + video-kit reference):
+  Core zips prefetched + unzip -t VALID, staged ~/fpga/mipi_cores_staging/ on
+  Xeon: mipicsi2rxdecoderPF 6.0.0 (core_xml 6,960 B + other_filesets
+  1,513,741 B), MIPI_TRAINING_LITE 1.0.0, PF_IOD_GENERIC_RX 2.1.110, VDMA
+  1.0.0. Vault install deferred until build 3 completes (no vault mutation
+  mid-build). Video-kit repo cloned (/tmp/video-kit-ref, 4.0 MB): RAW_BAYER
+  design = working template — core list incl. mipicsi2rxdecoderPF 5.0.0
+  (theirs; we fetched 6.0.0), MIPI_TRAINING_LITE 1.0.0, PF_IOD_GENERIC_RX
+  2.1.110, VDMA 1.0.0, PF_CCC/PF_CLK_DIV (clocks), COREAXI4INTERCONNECT
+  2.8.103, CORERESET_PF; per-core configurator TCLs under
+  script_support/components/RAW_BAYER/ (mipicsi2rxdecoderPF_C0.tcl etc.)
+  = ready-made settings to adapt. Their sensor = IMX334, NOT IMX477 — no
+  IMX477 init sequence in repo (zero sccb/sensor-init hits); IMX477 register
+  table must come from a public source or Sony map during M1 execution.
+  dtso_overlay/ + constraints/ present for DT/constraint reference.
