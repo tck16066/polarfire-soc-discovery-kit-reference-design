@@ -1,0 +1,254 @@
+# MIPI CSI-2 Camera Bring-up — Build Log & Notes
+
+Branch: `mipi-csi2-rx` (off `counter-peripheral`) in
+`polarfire-soc-discovery-kit-reference-design` (github.com/tck16066).
+Companion doc: `docs/mipi-csi2-rx-build-spec.md` (the full milestone-1 build spec).
+
+## TL;DR (the one-paragraph version)
+
+The MPFS095T has **no hard MIPI CSI-2 receiver in silicon** — the camera path is
+built entirely in the FPGA fabric: J11 MIPI lanes → IOD RX (D-PHY deserialize) →
+Microchip's MIPI CSI-2 RX Decoder soft core → AXI4-Stream → (later) capture to DDR.
+The IMX477 (RPi HQ Camera) emits **nothing until programmed over SCCB** (I2C-like
+2-wire bus), and we don't know yet whether it's even powered — the user has no
+multimeter. So Milestone 0 is a **fabric-side SCCB ACK probe**: a tiny hand-written
+Verilog FSM that bit-bangs the SCCB address byte at the camera, twice (CAM_EN=1
+then CAM_EN=0), and latches the result to two board LEDs. It answers "is the camera
+powered, does CAM_EN gate its power, is the SCCB physical layer alive" with zero
+vendor IP, zero Linux dependency, and zero build risk — before we invest in the
+decoder IP build. The probe result **latches and holds indefinitely**, so it can be
+read whenever anyone is near the board.
+
+## 1. Why enumeration was impossible at the start
+
+Facts established by direct board inspection (before any design work):
+
+- Board bitstream = counter peripheral only (`tkemp-counter` @ 0x60020000, PLIC IRQ).
+  No camera-related fabric logic exists in the running design.
+- No `/dev/video*`, no USB enumeration (no USB host controller on this kit anyway —
+  a USB camera was never an option).
+- Kernel 6.18.17 (Microchip distro): V4L2 core modules present, but **no sensor
+  drivers, no CSI-2 host driver, no D-PHY driver, no camera DT nodes**. Even a
+  perfect bitstream wouldn't produce a `/dev/video` device without kernel work.
+- Camera SCCB/I2C lines go to **fabric Bank 0 pins (J11)**, not the MSS's CoreI2C
+  buses — so `i2cdetect` on i2c-0/i2c-1 can never see the camera. (Those buses
+  return an identical all-ACK "ghost" pattern — floating/unmuxed-pin artifact,
+  not real devices; two independent buses showing the same pattern = wiring
+  artifact signature.)
+- J11 pin↔ball mapping verified verbatim against kit UG (DS50003630E) Table 7-5:
+  pins 11–14 = Y14/Y17/T21/T20. Signal↔ball order within those four is inferred
+  from bottom silkscreen (CAM_EN/CAM_GPIO/I2C_SCL/I2C_SDA) — still flagged
+  "confirm vs schematic" in the spec.
+
+## 2. The probe: design and rationale (`camera_probe.v`)
+
+**What it does** — a two-trial experiment latched to LEDs:
+
+1. `CAM_EN = 1`, wait ~100 ms (power settle), bit-bang SCCB: START + {0x1A, W} +
+   ACK slot, 4 attempts. Any ACK → latch `led_ack_en_hi` (LED).
+2. `CAM_EN = 0`, wait, repeat. Any ACK → latch `led_ack_en_lo` (LED).
+3. Hold forever (until `restart_n`).
+
+**LED decode:**
+
+| LED pattern | Meaning |
+|---|---|
+| LED hi only | CAM_EN **gates camera power** (J11 pin 15 is a switched rail) |
+| both LEDs   | CAM_EN does **not** gate power (camera powered unconditionally) |
+| neither     | no power, or SCCB physical-layer problem (pull-ups/wiring/inferred pin map) → check FFC seating + J45/J46 shunts visually, then address-sweep fallback |
+
+**Why these choices:**
+
+- *SCCB not MIPI:* the IMX477 only responds to SCCB before it's configured; MIPI
+  lanes emit nothing. SCCB is the only way to ask "are you alive" pre-config.
+  SCCB is I2C-compatible at the wire level → simple bit-bang, no IP.
+- *Address 0x1A:* IMX477's documented SCCB slave address — **unverified** (not in
+  any UG we have); if it never ACKs, the fallback is an address sweep.
+- *Open-drain:* SCL/SDA driven as "pull low / release" (`assign sda = oe ? 0 : z`),
+  PDC internal weak pull-ups (Bank 0 HSIO, fixed 1.8 V — matches RPi-cam 1.8 V SCCB
+  levels). Internal pull-ups make slow SCCB work even if board-side pull-ups are
+  absent; consequence: a probe PASS does not prove external pull-ups exist (spec
+  risk 4 stays open).
+- *`restart_n` active-low:* kit pushbutton polarity is unverified. With active-low
+  + PDC pull-up, a wrong polarity guess degrades to "button dead" (probe still ran
+  once at config) instead of "perpetual restart" (probe never settles). Fail-safe
+  direction chosen deliberately.
+- *Restart fans out of the existing SWITCH1 net* — see §4 (pin conflict).
+- *~100 kHz bit-bang:* deliberately slow for an uncharacterized bus.
+
+**Sim verification (Xeon, iverilog):** testbench models an IMX477-like SCCB slave
+(ACKs byte 0x34 = {0x1A,W} only when "enabled"), three scenarios via `+MODE`:
+MODE=0 gated camera (expect hi=1 lo=0), MODE=1 ungated (hi=1 lo=1), MODE=2 dead bus
+(hi=0 lo=0). Each checks: correct address byte observed (`addr_ok`), 8 START..STOP
+frames per run (2 trials × 4 attempts), and the restart path (frames 8→16).
+**All 3 PASS** after the restart_n polarity change (re-verified). One TB bug was
+found and fixed en route (slave model re-drove ACK through the STOP phase, holding
+SDA low so STOP never detected — DUT was correct; TB now consumes the ACK slot).
+
+## 3. Pin map (probe IO)
+
+| Signal | Ball | Source | Notes |
+|---|---|---|---|
+| cam_en | Y14 (J11-11) | UG Table 7-5 (pin↔ball); signal inferred from silkscreen | Bank 0 HSIO 1.8 V |
+| scl | T21 (J11-13) | same | open-drain, internal pull-up |
+| sda | T20 (J11-14) | same | open-drain, internal pull-up |
+| led_ack_en_hi | U20 = LED3 | kit UG Table 3-1 | repurposed from vendor GPIO demo (§4) |
+| led_ack_en_lo | U21 = LED4 | kit UG Table 3-1 | repurposed from vendor GPIO demo (§4) |
+| restart_n | U18 = SWITCH2 net (fan-out) | BOARD_MISC.pdc (existing) | active low; pull-up added; shared with EXT_RST_N |
+| clk | R18 50 MHz osc (existing REF_CLK_50MHz net) | kit UG §3.9 | |
+| rst_n | RESETN_FIC_0_CLK net (existing) | — | same reset the counter uses |
+| Y17 (J11 CAM_GPIO) | — | intentionally unconnected | |
+
+## 4. Pin-conflict discovery (integration blocker, resolved)
+
+The base design **already constrains and ports** kit LED1 (T18), LED2 (V17) and
+SWITCH1 (T19) — `MPFS_DISCOVERY_KIT_BOARD_MISC.pdc` (`-fixed true`), top-level
+ports LED1/LED2 driven by OR2 gates (GPIO/MSS OR-ing pattern), SWITCH1 feeding
+`MSS_WRAPPER_0:MSS_INT_F2M[10]`. A second `set_io` on the same ball would conflict.
+
+Resolution (final): **all seven LEDs are constrained** — LED3–LED7 (U20, U21,
+AA18, V16, U15) are ports driven by the vendor GPIO demo (OR2 gates fed from
+`FIC_3_PERIPHERALS GPIO_OUT[2:6]` + `MSS GPIO_2_M2F`), so no free LED ball
+exists. Decision: **repurpose LED3 (U20) + LED4 (U21)** — rewire their existing
+pad ports (constraints unchanged, zero new LED PDC lines) from OR2_LED3/OR2_LED4
+to the probe outputs; the OR2 instances, their GPIO/MSS input connections, and
+the GPIO_OUT slice pins [2:2]/[3:3] are deleted. The displaced vendor path
+drives nothing in practice (no Linux GPIO driver; FIC3 GPIO uninitialized), so
+LED3/4 readout is unambiguous.
+
+- restart → **fan-out of SWITCH2 (U18)**, NOT SWITCH1: `sd_invert_pins` at
+  KIT.tcl:126 (and :118–125 for DIP1–8) inverts those nets — a fan-out would
+  feed the probe the inverted signal (wrong-polarity restart lockout risk).
+  SWITCH2 has no inversion; it is the kit's external-reset input
+  (`CLOCKS_AND_RESETS_0:EXT_RST_N`), so pressing it re-runs the probe and resets
+  the fabric (benign, synergistic). `-RES_PULL UP` added to the SWITCH2 PDC
+  block (one token; guarantees idle-high).
+- Fallback restart with no button: a board reboot re-runs the probe (fabric
+  reloads from sNVM at every boot) — `ssh root@board reboot` restarts it remotely.
+
+## 5. Repo integration map (where each piece lives)
+
+```
+script_support/hdl/camera_probe.v          RTL (imported via hdl_source.tcl)
+script_support/hdl/camera_probe_tb.v       testbench (NOT registered — counter_tb precedent)
+script_support/components/CAMERA_PROBE.tcl create_hdl_core (plain IO core, no hdl_core_add_bif)
+script_support/MPFS_DISCOVERY_KIT_recursive.tcl   stage-1 source line (HDL-core declaration stage)
+script_support/components/MPFS_DISCOVERY_KIT.tcl  top SmartDesign: 5 pad ports + instance + connections
+script_support/constraints/MPFS_DISCOVERY_CAM_PROBE.pdc   set_io lines
+MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl    PDC added to BOTH import lists (~lines 230-249)
+docs/mipi-csi2-rx-build-spec.md            milestone-1 spec (patched: probe = Milestone 0)
+docs/mipi-csi2-rx-build-log.md             this file
+```
+
+Integration convention (repo rules): new RTL → `script_support/hdl/` → registered in
+`hdl_source.tcl` (`import_files -library work -hdl_source hdl/<file>.v`) → component
+wrap Tcl → sourced bottom-up by `MPFS_DISCOVERY_KIT_recursive.tcl` → instantiated in
+SmartDesign Tcl. Files not registered are never imported.
+
+## 6. IP catalog / Milestone 1 readiness (fetch status)
+
+Needed for the decoder build (spec §2): MIPI CSI-2 RX Decoder v6.0 (free in
+encrypted form, DS50003472; IMX477 2-lane RAW8 1080p60 is on Microchip's
+tested-sources list — but the Discovery Kit itself is NOT a tested platform),
+plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
+
+- [x] Vault probe (2026-12-29): MIPI decoder **NOT installed** — no MIPI/CSI
+  entries in either vault index (`~/.actel/vault`, `~/microchip/common/vault`;
+  268 KB index.xml each) nor in components.xml. But `PF_IOD` and `Training` DO
+  appear in the vault index — IOD RX / Training Lite likely installable. The
+  installed Components tree holds only vendor dirs (Actel/Microchip/Microsemi).
+- Fetch mechanism — CONCRETE headless path (Libero Tcl Command Reference 2026.1 +
+  Install/Licensing UG §5.3): Libero has a batch Tcl command
+  `download_core -vlnv "Vendor:Library:Name:Version" [-location ...]` that pulls a
+  core from the web repository into the Vault — runnable via
+  `libero script:download_ip.tcl` under xvfb, no GUI. (GUI alternative: Catalog →
+  Add Core to Vault with a manually downloaded .cpz; offline procedure documented
+  by Microchip support.) Core download hosts seen in the vault index:
+  `cores-prod.actel-ip.com` (e.g. PF_IOD 1.0.218 URI) and
+  `microchip-ip.com/cwps/download_index/{DirectCore,SgCore,Firmware}` (core indexes).
+- [x] Repository reachability (2026-12-29): `cores-prod.actel-ip.com` answers 200
+  OK from Xeon (http + https, AmazonS3-backed) — headless fetch is viable.
+- [ ] Catalog fetch/install: resolve MIPI decoder VLNV first (DirectCore index
+  host `microchip-ip.com` is dead/unresponsive; fallbacks: `download_latest_cores`
+  batch command, cores-prod path-pattern probing, or thinkpad GUI catalog update),
+  then `download_core` on Xeon. NOT needed for the probe build (milestone 0 uses
+  zero vendor IP) — milestone-1 prerequisite. PF_IOD (IOD physical layer) is
+  indexed at v1.0.218 with a live URI; the "Training" index hits are COREDDR_TIP
+  (DDR training, NOT MIPI Training Lite) — locate the MIPI Training Lite entry.
+
+## 7. Build & flash plan
+
+1. Commit integration (diff-reviewed) + push + `git ls-remote` verify.
+2. Build on Xeon: headless Libero (`~/libero-headless.sh script:X.tcl SCRIPT_ARGS:... logfile:...`,
+   under `setsid ... < /dev/null &`, poll — terminal tool times out ~420 s).
+   License: FlexLM `1702@192.168.1.244` (thinkpad server must be up).
+   Pre-flight: `~/check-generators.sh` (i686 generator LINGENERATOR class of failure);
+   `~/patch-generators.sh` must be re-run after every rsync (both vault copies).
+3. Flash: FlashPro5 is physically on the **thinkpad**; board reboots on fabric
+   reprogram (MSS + fabric are one die). Non-destructive: counter stays in the
+   bitstream (spec decision), so no existing functionality is lost.
+4. Verify: board SSH comes back; counter still works (sysfs
+   `/sys/bus/platform/devices/60020000.tkemp-counter/`); probe LEDs latch
+   (human-readable, holds indefinitely — no time pressure).
+   Remote-read note: `devmem2` EXISTS on the board but raw `/dev/mem` reads are
+   BLOCKED (EPERM at 0x60020000) — a future AXI-CSR probe variant would need a
+   platform driver (meta-tkemp pattern) to be remotely readable; driver/DT work
+   is user-owned scope, not done unprompted.
+
+**Pre-staging (done 2026-12-29):**
+
+- `MPFS_DISCOVERY/` project dir ARCHIVED (fresh-project trap — the synth log must
+  print "Creating a new project"). Older archives + a stale `MPFS_DISCOVERY.job`
+  sit at repo root (generated artifacts — commit sources only).
+- Generator pre-flight: `check-generators.sh` → **ok=2 bad=0** (i686 LINGENERATOR
+  class of failure clear; no rsync since the last patch, so no re-patch needed).
+- License server: thinkpad:1702 **UP** (FlexLM checkout will work).
+- Build command (committed script, preferred over ad-hoc launchers):
+  `./scripts/build_fpga.sh all` = SYNTHESIZE (~5 min) → PLACEROUTE (~14 min) →
+  HSS_UPDATE+EXPORT_FPE (~17 min). Each stage is a SEPARATE
+  `libero script:... SCRIPT_ARGS:<stage>` invocation — the stages are an
+  if/elseif chain, so one run never does all three unless asked. Fresh build
+  ≈36 min; run under `setsid ... < /dev/null &`, poll (do not block).
+- Post-synth check (mandatory): `grep -c camera_probe build_synth.log` must be
+  > 0 — zero means the design does not contain the probe (usual culprit: the
+  `hdl_source.tcl` import line).
+- Flash: FPExpress on the thinkpad (`~/fpga/MPFS_DISCOVERY.job`, useSPI=0 →
+  JTAG + sNVM, ~85 s). Programming RESETS the SoC, but the design PERSISTS in
+  sNVM and reloads at next boot — the post-flash reset is normal, not a revert.
+  Verify: SSH back + counter sysfs reads + LED observation.
+
+## 8. Open questions / unverified (as of now)
+
+- J11 signal↔ball order within pins 11–14 (inferred from silkscreen).
+- IMX477 SCCB address 0x1A (general knowledge; not in UGs) — sweep is the fallback.
+- CAM_EN semantics (enable vs switched power) — **the probe answers this**.
+- DDR carve-out anomalies in /proc/iomem (buffer@88000000 absent; buffer@c8000000
+  in a Reserved range; fragmented System RAM) — blocks Milestone 2 capture path,
+  not the probe.
+- MIPI decoder + IOD RX/Training catalog presence in Libero 2026.1 — §6.
+- Kit pushbutton/LED polarity (worked around: active-low restart + free-ball LEDs).
+
+## 9. Chronological log
+
+- 2026-12-29: Board inspection (no video devices, no sensor drivers, ghost i2c,
+  udmabuf reservations found). Kit UG + decoder UG read. Build spec written
+  (commit b98e3ce on mipi-csi2-rx). Probe RTL + TB written; iverilog sim all-3-PASS
+  (after TB ACK-slot fix). restart_n polarity change applied + re-verified.
+  Integration subagent dispatched (pin-conflict-aware); [results pending]
+- 2026-12-29 (cont.): User lifted the build gate ("fetch and build", no
+  babysitting) and asked for detailed notes (this file). Findings: license server
+  UP; board `devmem2` present but raw /dev/mem reads EPERM (any future CSR
+  readback needs a platform driver — user-owned scope); vault probe → MIPI
+  decoder absent, PF_IOD/Training present in index; fetch mechanism = IP Catalog
+  update or manual CPZ via Add Core (UG0806 §5). Build pre-staged: project dir
+  archived, generator pre-flight ok=2/bad=0, `build_fpga.sh` confirmed as the
+  committed build path. Integration subagent report: [pending]
+- 2026-12-29 (integration): subagent hit iteration cap again; Task B done,
+  mechanical edits scripted (verified, then run by main agent). LED blocker
+  resolved: all 7 LEDs constrained → LED3/LED4 (U20/U21) repurposed from the
+  vendor GPIO demo (OR2_LED3/4 excised). Restart source = SWITCH2 (U18) fan-out
+  — SWITCH1/DIP1-8 rejected (`sd_invert_pins` would feed the inverted signal).
+  Remaining edits applied by main agent: hdl_source import, recursive source,
+  CAMERA_PROBE.tcl, top SD (3 pad ports + instance + 8 connections), CAM_PROBE
+  PDC + both root-Tcl lists, SWITCH2 pull-up, RTL header pin-map fix.
+  Commit + build: [pending]

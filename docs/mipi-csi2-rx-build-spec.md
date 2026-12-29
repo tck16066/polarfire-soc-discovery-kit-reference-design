@@ -11,6 +11,9 @@
 
 Bring up the RPi HQ Camera on the Discovery Kit's J11 MIPI RX connector (underside).
 
+- **Milestone 0 — hardware probe (this branch):** `camera_probe` (sim-verified,
+  §9 step 0) answers the power / CAM_EN / SCCB questions with no multimeter and
+  no decoder IP.
 - **Milestone 1 — "enumerates":** decoder CSRs prove the camera is alive and streaming:
   MIPI clock status = 1, FRAME_END interrupt firing, data type = RAW8 (0x2A),
   word count = 1920 (1080p RAW8 line).
@@ -251,9 +254,16 @@ template). Polling CSRs is an acceptable fallback for first light.
 
 ## 9. Bring-up & verification sequence
 
-0. **Hardware:** J45 + J46 → 2.5 V (pins 2-3); meter J11 pin 15 = 3.3 V?
-   (determines whether CAM_EN gates camera power); seat camera; scope the lanes
-   if available.
+0. **Hardware probe (no multimeter required):** J45 + J46 → 2.5 V (pins 2-3);
+   seat camera. Flash this branch's `camera_probe` bitstream
+   (`script_support/hdl/camera_probe.v`; testbench `camera_probe_tb.v`,
+   iverilog, all 3 scenarios PASS): drives CAM_EN, bit-bangs SCCB at 0x1A
+   twice (EN=1 then EN=0), latches results to LED1/LED2:
+   - LED1 only → CAM_EN gates camera power (pin 15 switched rail)
+   - both     → CAM_EN does not gate power
+   - neither  → no power or SCCB physical-layer issue → check FFC seating,
+     J45/J46 shunts (visual), then address-sweep fallback (§8).
+   Restart pushbutton T19 (active low) re-runs without reflashing.
 1. **Build:** Libero 2026.1 headless on Xeon (license from thinkpad:1702).
    IP catalog update → install MIPI CSI-2 RX Decoder; confirm IOD RX / Training
    Lite availability. Integrate per repo path: `script_support/hdl/` →
@@ -291,9 +301,12 @@ template). Polling CSRs is an acceptable fallback for first light.
 2. **Ball→bank mapping** inferred from UG pin tables — confirm vs PPAT.
 3. **IOD RX / Training Lite catalog availability** in Libero 2026.1 — confirm
    during IP catalog update; DS50003472 Fig 6-3 is the reference integration.
-4. **J11 I2C pull-ups** — presence/voltage unknown; add external 1.8 V pull-ups
-   if absent.
-5. **CAM_EN semantics** (enable vs power switch) — step 0 meter test resolves.
+4. **J11 I2C pull-ups** — presence/voltage unknown. Probe PDC enables internal
+   weak pull-ups on SCL/SDA (adequate for slow SCCB); a probe pass therefore
+   does not prove external pull-ups exist. Keep open until the final build's
+   I2C master is validated.
+5. **CAM_EN semantics** (enable vs power switch) — resolved empirically by the
+   camera_probe two-trial run (§9 step 0); no multimeter required.
 6. **Discovery Kit is not a Microchip-tested platform** for this IP (tested:
    Video Kit MPF300T, MPFS250TS Video Kit, Sensor Bridge MPF200, O50T custom).
    J11 was designed by Microchip for RPi cameras and the J45 note explicitly

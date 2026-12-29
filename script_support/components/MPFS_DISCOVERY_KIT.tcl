@@ -44,6 +44,9 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {LED1} -port_direction {OUT
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED2} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED3} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED4} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_EN} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {SCL} -port_direction {INOUT} -port_is_pad {1}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {SDA} -port_direction {INOUT} -port_is_pad {1}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED5} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED6} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED7} -port_direction {OUT}
@@ -142,8 +145,6 @@ sd_instantiate_component -sd_name ${sd_name} -component_name {FIC_0_PERIPHERALS}
 sd_instantiate_component -sd_name ${sd_name} -component_name {FIC_3_PERIPHERALS} -instance_name {FIC_3_PERIPHERALS_0}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[0:0]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[1:1]}
-sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[2:2]}
-sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[3:3]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[4:4]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[5:5]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {FIC_3_PERIPHERALS_0:GPIO_OUT} -pin_slices {[6:6]}
@@ -195,13 +196,11 @@ sd_instantiate_macro -sd_name ${sd_name} -macro_name {OR2} -instance_name {OR2_L
 
 
 
-# Add OR2_LED3 instance
-sd_instantiate_macro -sd_name ${sd_name} -macro_name {OR2} -instance_name {OR2_LED3}
+# Add CAMERA_PROBE instance (camera SCCB ACK probe - Milestone 0 bring-up)
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {camera_probe} -instance_name {CAMERA_PROBE}
 
 
 
-# Add OR2_LED4 instance
-sd_instantiate_macro -sd_name ${sd_name} -macro_name {OR2} -instance_name {OR2_LED4}
 
 
 
@@ -240,6 +239,15 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_RESETN"
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_TO_FABRIC_RESETN" "MSS_WRAPPER_0:MSS_RESET_N_M2F" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:REF_CLK_50MHz" "REF_CLK_50MHz" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "FIC_0_PERIPHERALS_0:ARESETN" }
+# CAMERA_PROBE connections (camera SCCB ACK probe)
+sd_connect_pins -sd_name ${sd_name} -pin_names {"REF_CLK_50MHz" "CAMERA_PROBE:clk" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "CAMERA_PROBE:rst_n" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"SWITCH2" "CAMERA_PROBE:restart_n" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_EN" "CAMERA_PROBE:cam_en" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"SCL" "CAMERA_PROBE:scl" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"SDA" "CAMERA_PROBE:sda" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"LED3" "CAMERA_PROBE:led_ack_en_hi" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "CAMERA_PROBE:led_ack_en_lo" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP1" "MSS_WRAPPER_0:MSS_INT_F2M[6:6]" }
@@ -264,8 +272,6 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:CoreUARTapb
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:CoreUARTapb_TX" "MBUS_UART_RXD" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[0:0]" "OR2_LED1:A" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[1:1]" "OR2_LED2:A" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[2:2]" "OR2_LED3:A" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[3:3]" "OR2_LED4:A" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[4:4]" "OR2_LED5:A" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[5:5]" "OR2_LED6:A" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_3_PERIPHERALS_0:GPIO_OUT[6:6]" "OR2_LED7:A" }
@@ -284,8 +290,6 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"GPIO_1_20_OUT" "MSS_WRAPPER_0:G
 sd_connect_pins -sd_name ${sd_name} -pin_names {"GPIO_1_9_OUT" "MSS_WRAPPER_0:GPIO_1_9_OUT" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED1" "OR2_LED1:Y" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED2" "OR2_LED2:Y" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"LED3" "OR2_LED3:Y" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "OR2_LED4:Y" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED5" "OR2_LED5:Y" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED6" "OR2_LED6:Y" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED7" "OR2_LED7:Y" }
@@ -323,8 +327,6 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_8_IO" "RPI
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_9_IO" "RPI_GPIO6" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_17" "OR2_LED1:B" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_18" "OR2_LED2:B" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_19" "OR2_LED3:B" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_20" "OR2_LED4:B" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_22" "OR2_LED6:B" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:GPIO_2_M2F_23" "OR2_LED7:B" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MSS_WRAPPER_0:MSS_INT_F2M[10:10]" "SWITCH1" }
