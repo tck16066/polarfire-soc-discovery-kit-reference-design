@@ -339,3 +339,18 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   IMX477 init sequence in repo (zero sccb/sensor-init hits); IMX477 register
   table must come from a public source or Sony map during M1 execution.
   dtso_overlay/ + constraints/ present for DT/constraint reference.
+- 2026-12-29 (milestone 1 prep — IMX477 init sources staged): two proven
+  register-table sources at ~/fpga/imx477_ref/ on the Xeon:
+  (1) radxa/allwinner-bsp imx477_mipi.c (1872 lines) — full table set incl.
+  sensor_default_regs + sensor_1080p60fps_regs, but driver configured 4-lane
+  (V4L2_MBUS_CSI2_4_LANE). (2) Raspberry Pi kernel rpi-5.10.y
+  drivers/media/i2c/imx477.c (2309 lines) — the RPi's own driver, ENFORCES
+  2 data lanes ("only 2 data lanes are currently supported"), mode_common_regs
+  + 4056x3040/2028x1520/2028x1080/1332x990 mode tables (no explicit
+  1920x1080 entry — verify which mode maps to the HQ-cam 1080p target).
+  Plan: cross-reference the two tables to identify lane-count/rate-encoding
+  registers, adapt radxa 1080p60 to 2 lanes; feed via /dev/i2c-1 (i2c tooling
+  on board TBD). Also from video-kit RAW_BAYER: their chain adds
+  IMX334_IF_TOP + CORERXIODBITALIGN_C1 + CAM_IOD_TIP_TOP blocks; decoder
+  params g_DATAWIDTH:10 / g_FIFO_SIZE:12 / g_LANE_WIDTH:4 (theirs, RAW10
+  4-lane — adapt to our 2-lane RAW8 target per UG tested-sources).
