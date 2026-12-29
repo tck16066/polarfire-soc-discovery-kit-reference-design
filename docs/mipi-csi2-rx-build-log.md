@@ -302,3 +302,25 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   Deploy order constraint: new fabric MUST be flashed before the new driver
   (reading 0x10 on the old fabric = AXI SLVERR -> potential RISC-V load fault).
   Build 3 (mailbox fabric) + bitbake prebuild kicked off in parallel on Xeon.
+- 2026-12-29 (milestone 1 recon — deleg_8223eeb9, read-only):
+  Q1 decoder IP resolved: VLNV Microchip:SolutionCore:mipicsi2rxdecoderPF:6.0.0
+  (catalog name carries the PF suffix; source = Microchip's
+  polarfire-soc-video-kit-reference-design repo TCLs). cores-prod URLs
+  HEAD-verified 200: .../DirectCore/Microchip/SolutionCore/
+  mipicsi2rxdecoderPF/6.0.0/{core_xml,other_filesets}.zip; companions:
+  MIPI_TRAINING_LITE/1.0.0, SgCore/Actel/SystemBuilder/PF_IOD_GENERIC_RX/
+  2.1.110, VDMA/1.0.0 (all 200). URL pattern:
+  https://cores-prod.actel-ip.com/{location}/{Vendor}/{Library}/{Name}/{Version}/...
+  (403 = definitive miss; fake-key control verified). No MIPI/CSI catalog
+  index in the Libero install.
+  Q2 CoreI2C map: fabric CoreI2C @ 0x40000200 = /dev/i2c-1 on the board
+  (MSS I2C @ 0x2010a000 = /dev/i2c-0; both microchip-corei2c driver).
+  Current SCL/SDA -> RPI_I2C_* -> F18/E18 (RPi 40-pin header). T21/T20 sole
+  owner = camera_probe PDC (retirable). Rewire to T21/T20 = clean: repoint
+  KIT.tcl:268-269, retire probe PDC entries, add set_io LVCMOS18 + pull-ups;
+  NO wrapper changes, NO device-tree changes (controller stays @ 0x40000200;
+  fabric pins are not under MSS pinctrl). Consequence: IMX477 SCCB appears on
+  /dev/i2c-1; sensor init sequence runs from Linux i2c tools — no fabric SCCB
+  master needed.
+  Next: pre-fetch core zips to /tmp (vault install after build 3), clone the
+  video-kit repo for the IMX477 init sequence + capture-path reference.
