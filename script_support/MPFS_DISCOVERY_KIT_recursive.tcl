@@ -10,7 +10,6 @@ source components/APB_PASS_THROUGH.tcl
 source components/COUNTER_AXI_SLAVE.tcl
 source components/DEBUG_SLAVE.tcl
 source components/CAMERA_STATUS.tcl
-source components/CAM_IO_SWAP.tcl
 build_design_hierarchy
 
 #Sourcing the Tcl files for creating individual components under the top level
