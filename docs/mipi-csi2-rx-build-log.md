@@ -729,4 +729,47 @@ each stage gated on its rc marker (`/tmp/m1_build_chain.sh`, markers
 GATE1-FAIL / GATE2-FAIL / BUILD-OK / BUILD-FAIL in `/tmp/m1_b3.log`).
 Project archived as `MPFS_DISCOVERY_stalem1_2055` first (PDC edits are
 copied into the project at creation — the stale-project trap applies to
-constraints too, not just component Tcl).
+constraints too, not just component Tcl).### M1 rate calibration + SCCB init prep (Dec 29, ~21:00)
+
+While the P&R-failure rebuild ran, extracting the IMX477 init tables exposed
+a calibration error the build itself could not catch:
+
+- **The rpi downstream driver hard-enforces a 450 MHz per-lane link.**
+  `IMX477_DEFAULT_LINK_FREQ = 450000000` (imx477_rpi.c:48) and the probe
+  rejects any DT `link-frequencies` value other than exactly that
+  (lines 2117–2118). Our fabric was configured for `DATA_RATE:594` — a
+  placeholder that matched no clean rate (1080p60 RAW8 2-lane would be
+  497.7 Mbps/lane, RAW10 622) and whose own component comment said "refine
+  once the IMX477 register table pins the exact sensor PLL rate".
+- **The tables pin it at 450, RAW8.** `mode_2028x1080_regs[]` ("1080p 50fps
+  cropped") is internally consistent with 450 Mbps/lane × 2 lanes / 8 bits =
+  112.5 Mpx/s ≈ 2028×1080@50fps — i.e. the mode streams **RAW8**, which also
+  matches the decoder config (`G_FORMAT:0`, `G_DATAWIDTH_MAX:8`). The
+  `IMX477_PIXEL_RATE = 840000000` define is a nominal V4L2 control value,
+  not the MIPI rate.
+- **Retune (commit `0f8be3d` + comment cleanup `de78d10`):** IOD
+  `DATA_RATE:594 → 450`; PF_CCC_C1 `PLL_IN_FREQ_0:74.25 → 56.25` (RX_CLK_G =
+  450/8), `GL0_0_OUT_FREQ:148.5 → 112.5`, `GL0_0_DIV:6 → 8` → VCO =
+  112.5×8 = 900 MHz (≈ the proven 891), PD ref = 56.25/5 = 11.25 MHz,
+  integer feedback = 900/11.25 = **80** exactly. The PLL tracks the sensor's
+  actual rate because its input is the IOD's recovered clock; the declared
+  frequencies feed the divider math and constraints. `camera_status`
+  `BLINK_BITS` unchanged (2^27/112.5 MHz ≈ 1.2 Hz, still ~1 Hz). No RTL
+  changed → no re-sim needed. Gated rebuild relaunched 20:56 (project
+  archived as `MPFS_DISCOVERY_stalem1_rate594`).
+- Training tap/window constants in `CAM_IOD_TIP_TOP` (TAP_DELAYS_I
+  00001010, VALID_WIN_LEN_I 00000111, FALSE_FLG_THRESHOLD_I 1010) are kit
+  template values under `AUTO_RE_TRAINING:1` — left as-is; if first light
+  shows training failing at 450, these are the first suspects.
+
+**SCCB init script generated** (`scripts/imx477_init.py`, committed):
+308 common + 97 mode registers extracted verbatim from the driver tables
+(line ranges 164–473 / 689–788, boundary-checked), wire format matching the
+driver's `imx477_write_reg` — one `i2c_master_send` of `[reg_hi, reg_lo,
+val8]` per register → `smbus.write_i2c_block_data(0x1A, ...)`. Stream-on =
+reg `0x0100` (MODE_SELECT) = 1 after a 50 ms settle; the driver's
+`extra_regs` is empty for IMX477 (only the imx378 variant adds 3 regs).
+Chip-ID sanity check reads 0x0016 (expect 0x0477) via `i2ctransfer` when
+available. Caveat recorded in the script header: the CoreI2C path (T21/T20,
+`/dev/i2c-1`) is exercised for the first time at first light — M0's ACK
+proof used the RTL SCCB master in `camera_probe`, not CoreI2C.
