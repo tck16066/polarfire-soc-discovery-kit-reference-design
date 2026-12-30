@@ -5,7 +5,7 @@
 #   generator validates archetypes at component creation; if X2 is rejected the
 #   build log will say so and we iterate),
 #   DATA_RATE: 500 -> 450  (450 Mbps/lane = rpi-imx477 2-lane modes;
-#   once the IMX477 register table pins the exact sensor PLL rate).
+#   IMX477_DEFAULT_LINK_FREQ 450 MHz; 2028x1080@50fps RAW8 -> 112.5 Mpx s).
 # RATIO / DATA_RATIO / DATA_WIDTH / RXCTL_SPLIT_WIDTH kept at kit values.
 # Exporting Component Description of PF_IOD_GENERIC_RX_C0 to TCL
 # Family: PolarFireSoC

@@ -104,7 +104,7 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:ARVALID_I}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:ARADDR_I} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:RREADY_I} -value {GND}
 
-# Add PF_CCC_C1_0 instance (parallel clock PLL: RX_CLK_G ~74.25 -> ~148.5 MHz)
+# Add PF_CCC_C1_0 instance (parallel clock PLL: RX_CLK_G ~56.25 -> ~112.5 MHz)
 sd_instantiate_component -sd_name ${sd_name} -component_name {PF_CCC_C1} -instance_name {PF_CCC_C1_0}
 
 # Add CAM_IOD_0 instance (IOD + per-lane training wrapper, 2 lanes)
