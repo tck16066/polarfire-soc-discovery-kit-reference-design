@@ -1,23 +1,27 @@
+# NOTE (2026-12-29): Bank 1 VCCI = 2.50 V (J45/J46 shunts on pins 2-3 for MIPI RX
+# operation, kit UG 2.2.1). LVCMOS33 macros are incompatible with a 2.5 V bank
+# (PDCPF-13 at P&R); these idle demo IOs use LVCMOS25. Do not revert without
+# moving J45/J46 back to 3.3 V and restoring LVCMOS33 here.
 set_io -port_name MDIO_PAD \
     -pin_name D16 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INOUT
     
 set_io -port_name MAC_0_MDC \
     -pin_name D15 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
 
 set_io -port_name VSC_RESETN \
     -pin_name A14 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
     
 set_io -port_name VSC_TXDIS_SRESETN \
     -pin_name E20 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT

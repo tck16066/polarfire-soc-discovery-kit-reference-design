@@ -1,71 +1,75 @@
+# NOTE (2026-12-29): Bank 1 VCCI = 2.50 V (J45/J46 shunts on pins 2-3 for MIPI RX
+# operation, kit UG 2.2.1). LVCMOS33 macros are incompatible with a 2.5 V bank
+# (PDCPF-13 at P&R); these idle demo IOs use LVCMOS25. Do not revert without
+# moving J45/J46 back to 3.3 V and restoring LVCMOS33 here.
 set_io -port_name MBUS_AN \
     -pin_name G12 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
     
 set_io -port_name MBUS_RST \
     -pin_name B16 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
        
 set_io -port_name MBUS_SPI_CS \
     -pin_name C16 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INOUT
     
 set_io -port_name MBUS_SPI_CLK \
     -pin_name E17 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INOUT
     
 set_io -port_name MBUS_SPI_MISO \
     -pin_name A18 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INPUT
     
 set_io -port_name MBUS_SPI_MOSI \
     -pin_name E11 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
     
 set_io -port_name MBUS_PWM \
     -pin_name D13 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
     
 set_io -port_name MBUS_INT \
     -pin_name G17 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INPUT
     
 set_io -port_name MBUS_UART_RXD \
     -pin_name E14 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION OUTPUT
     
 set_io -port_name MBUS_UART_TXD \
     -pin_name E15 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INPUT
     
 set_io -port_name MBUS_I2C_SCL \
     -pin_name D11 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INOUT
     
 set_io -port_name MBUS_I2C_SDA \
     -pin_name D12 \
     -fixed true \
-    -io_std LVCMOS33 \
+    -io_std LVCMOS25 \
     -DIRECTION INOUT
