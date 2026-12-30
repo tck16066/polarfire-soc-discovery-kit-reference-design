@@ -2,9 +2,15 @@
 # J11 pin<->ball verified vs kit UG Table 7-5. P/N assignment follows the
 # table's first-alternative reading: pin2=B11 -> RX_N0, pin3=C11 -> RX_P0,
 # pin5=A10 -> RX_N1, pin6=B10 -> RX_P1, pin8=B12 -> RX_CKN, pin9=A12 -> RX_CKP.
-# UNRESOLVED RISK: Table 7-5 lists each pair as "RX_x or RX_y" - if lane
-# training never completes (LED3 dark while the sensor streams), swap every
-# P/N assignment below and rebuild.
+# 2026-12-30 (v4): M1 verdict was sensor-streams-but-never-trained (mbx0=0,
+# mbx1 frozen; SCCB readback 12/12 - sensor config proven). Per the risk
+# note that used to live here, EVERY P/N assignment below is now swapped
+# (v2/v3 interpretation: pin2=B11->RX_N0, pin3=C11->RX_P0, pin5=A10->RX_N1,
+# pin6=B10->RX_P1, pin8=B12->RX_CKN, pin9=A12->RX_CKP). If v4 trains, the
+# UG table's second reading was correct and this becomes the permanent
+# mapping. If not: revert to the v2 balls and try the lane-order swap
+# (RXD[0]<->RXD[1], RXD_N[0]<->RXD_N[1], CLK_P<->CLK_N) as the next
+# single-hypothesis rebuild.
 # Lane balls are HSIO Bank 1 (VDDI1_5); J45/J46 moved to 2.5 V per UG 2.2.1
 # and BANK_SETTINGS.pdc declares Bank1 2.50. io_std MIPI25 + no pulls follows
 # the video-kit reference design's MIPI pin idiom (RAW_BAYER/io/user.pdc).
@@ -18,37 +24,37 @@ set_io -port_name CAM_EN \
     -DIRECTION OUTPUT
 
 set_io -port_name {MIPI_RXD[0]} \
-    -pin_name C11 \
-    -fixed true \
-    -io_std MIPI25 \
-    -DIRECTION INPUT
-
-set_io -port_name {MIPI_RXD[1]} \
-    -pin_name B10 \
-    -fixed true \
-    -io_std MIPI25 \
-    -DIRECTION INPUT
-
-set_io -port_name {MIPI_RXD_N[0]} \
     -pin_name B11 \
     -fixed true \
     -io_std MIPI25 \
     -DIRECTION INPUT
 
-set_io -port_name {MIPI_RXD_N[1]} \
+set_io -port_name {MIPI_RXD[1]} \
     -pin_name A10 \
     -fixed true \
     -io_std MIPI25 \
     -DIRECTION INPUT
 
+set_io -port_name {MIPI_RXD_N[0]} \
+    -pin_name C11 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name {MIPI_RXD_N[1]} \
+    -pin_name B10 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
 set_io -port_name MIPI_RX_CLK_N \
-    -pin_name B12 \
+    -pin_name A12 \
     -fixed true \
     -io_std MIPI25 \
     -DIRECTION INPUT
 
 set_io -port_name MIPI_RX_CLK_P \
-    -pin_name A12 \
+    -pin_name B12 \
     -fixed true \
     -io_std MIPI25 \
     -DIRECTION INPUT
