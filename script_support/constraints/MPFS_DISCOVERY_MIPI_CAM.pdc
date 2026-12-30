@@ -2,9 +2,16 @@
 # J11 pin<->ball verified vs kit UG Table 7-5. P/N assignment follows the
 # table's first-alternative reading: pin2=B11 -> RX_N0, pin3=C11 -> RX_P0,
 # pin5=A10 -> RX_N1, pin6=B10 -> RX_P1, pin8=B12 -> RX_CKN, pin9=A12 -> RX_CKP.
-# UNRESOLVED RISK: Table 7-5 lists each pair as "RX_x or RX_y" - if lane
-# training never completes (LED3 dark while the sensor streams), swap every
-# P/N assignment below and rebuild.
+# 2026-12-30 (v4 experiment): the "swap every P/N and rebuild" fallback was
+# tried and is PHYSICALLY IMPOSSIBLE: P&R rejects all six swapped assignments
+# with PDCPF-13 "Illegal or Invalid assignment to Package pin", while this
+# exact ball set with the roles below passes cleanly (v1/v2 logs, 0 errors
+# across 10 tool passes). Legality is role-locked per ball: C11/B10/A12
+# accept only the P side of their differential pairs, B11/A10/B12 only the
+# N side - the package/IOD fixes each pair's polarity. The mapping below is
+# therefore the ONLY legal one, and it was right: P/N polarity is not the
+# M1 blocker. (UG Table 7-5's "RX_x or RX_y" ambiguity resolves to: pair
+# identity yes, polarity no.)
 # Lane balls are HSIO Bank 1 (VDDI1_5); J45/J46 moved to 2.5 V per UG 2.2.1
 # and BANK_SETTINGS.pdc declares Bank1 2.50. io_std MIPI25 + no pulls follows
 # the video-kit reference design's MIPI pin idiom (RAW_BAYER/io/user.pdc).

@@ -1015,4 +1015,51 @@ create_hdl_core registration (fail 2 entry). The style rewrite was kept
 until the revert; both lessons stand: (1) a new HDL module needs three
 registrations - hdl_source.tcl import, components/<NAME>.tcl with
 create_hdl_core, recursive-script source line; (2) pad-level wiring
-changes are PDC+rebuild territory - no fabric mux is legal there.
+changes are PDC+rebuild territory - no fabric mux is legal there.### M1 v4 P&R failure: pair polarity is tool-locked — P/N was never the blocker (Dec 30, 02:05-02:30)
+
+**v4 (full P/N swap) failed at P&R** — GATE2-FAIL, 30× `PDCPF-13: Illegal or
+Invalid assignment to Package pin` (6 pins × 5 tool passes): every swapped
+ball rejected. Synthesis was clean (P&R is where IO legality is checked).
+
+**The paradox, resolved by log comparison.** v1/v2 logs show the *same six
+balls* with the original pairing reading `MIPI_CAM.pdc ... 0 error(s)` on
+every tool pass (10 reads in m1_b4.log); v4 reads `6 error(s)`. Archived
+projects confirm both PDCs were really in their builds (v1/v2 projects carry
+the original mapping; not a stale-project artifact). Same ball set, same
+io_std, same bank — legality flipped per ball, tracking the P/N role:
+
+| Ball | v2 role (LEGAL) | v4 role (ILLEGAL) |
+|---|---|---|
+| C11 | RXD[0] (P) | RXD_N[0] (N) |
+| B11 | RXD_N[0] (N) | RXD[0] (P) |
+| B10 | RXD[1] (P) | RXD_N[1] (N) |
+| A10 | RXD_N[1] (N) | RXD[1] (P) |
+| A12 | CLK_P | CLK_N |
+| B12 | CLK_N | CLK_P |
+
+**Interpretation:** the package/IOD fixes each differential pair's polarity —
+C11/B10/A12 are P-side balls, B11/A10/B12 are N-side balls, and the IOD RX
+primitive's P/N inputs map to them hard. The "swap every P/N and rebuild"
+playbook is physically unrealizable in this IOD configuration.
+
+**Two consequences:**
+1. **v2's P/N assignment was correct** — it is the only legal mapping, and
+   Microchip designed J11 to match the IOD. P/N polarity is NOT the M1
+   blocker; the UG's "RX_x or RX_y" ambiguity resolves to pair identity
+   (yes) vs polarity (no). PDC header rewritten with the finding; swap
+   reverted (`git revert` of 8f9d1c8).
+2. **mbx0=0 is ambiguous.** camera_status and the training-done sync flops
+   live in the *pixel-clock domain* (RX_CLK_G → PF_CCC_C1 → 112.5 MHz). If
+   the clock lane or the pixel PLL is dead, the observation path itself is
+   dead — mbx0=0 could mean "observation dark", not "training incomplete".
+   (mbx1=1-at-boot is consistent with a brief RX_CLK_G window during sensor
+   init before it collapsed, or a reset glitch.)
+
+**Next: v5 diagnostic instrumentation build** (all fabric-side, downstream of
+the IOD — legal placement): FABCLK-domain observation of RX_CLK_G (edge
+counter → mbx2), PF_CCC_C1 PLL lock, IOD CLK_TRAIN_DONE/CLK_TRAIN_ERROR, and
+per-lane TRAINING_DONE (new wrapper outputs), packed into mbx0 bits 1-6
+alongside the sticky link bit. One build then discriminates: clock lane dead
+vs PLL unlocked (rate mismatch) vs per-lane training failure vs all-alive
+(decoder/enable territory). Board stays on v2 fabric meanwhile (v4 never
+flashed — no .job produced).
