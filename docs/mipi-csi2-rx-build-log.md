@@ -772,4 +772,55 @@ reg `0x0100` (MODE_SELECT) = 1 after a 50 ms settle; the driver's
 Chip-ID sanity check reads 0x0016 (expect 0x0477) via `i2ctransfer` when
 available. Caveat recorded in the script header: the CoreI2C path (T21/T20,
 `/dev/i2c-1`) is exercised for the first time at first light — M0's ACK
-proof used the RTL SCCB master in `camera_probe`, not CoreI2C.
+proof used the RTL SCCB master in `camera_probe`, not CoreI2C.### M1 observation channel: camera status → hardware-driven mailboxes (Dec 29, ~21:20)
+
+**Directive:** the operator will not be near the board — the LED3/LED4
+first-light readout is unobservable to both of us. Camera state must reach
+Linux through the mailbox debug channel instead.
+
+**Design — hardware-driven MBX0/MBX1 (no driver/DT change):**
+
+| Register | New semantics (M1 fabric) |
+|---|---|
+| `0x10 MBX0` | **CAM_LINK** — RO hardware status; bit0 = sticky training-done |
+| `0x14 MBX1` | **CAM_FRAMES** — RO hardware status; FRAME_END count (32-bit, wraps) |
+| `0x18–0x20 MBX2..4` | unchanged RW scratch |
+
+Writes to MBX0/MBX1 return OKAY but are ignored (hardware-owned). The
+existing sysfs attributes (`mbx0`..`mbx4`) expose the new semantics with
+zero driver or device-tree change — reads are what matter. **Semantic
+change to remember:** MBX0/MBX1 are no longer general-purpose scratch on
+the M1 fabric; regression scripts use MBX2..4.
+
+**Clock-domain crossing (the only tricky part):** `camera_status` runs in
+the PIXEL_CLOCK domain (~112.5 MHz, dies with the camera); the counter
+slave runs in FABCLK (125 MHz). Two signals cross:
+
+- `cam_link` — fan-out of the sticky `link_up` (already 2FF-synced into the
+  pixel domain upstream); quasi-static → 2FF-synced again in the slave.
+- `frame_toggle` — a flop that **toggles once per FRAME_END pulse** (pixel
+  domain). The slave 2FF-syncs it and XORs the sync stages: every source
+  toggle produces exactly one ACLK-wide count pulse. Toggle CDC is robust
+  at any frame rate (source toggles are ~50 Hz vs 125 MHz sampling — no
+  pulse can be missed), unlike sampling a 1-clock-wide pulse across domains.
+
+**Promotion chain (Tcl):** `camera_status` ports → `IMX477_IF_TOP` ports
+(`cam_link`, `frame_toggle`) → `FIC_0_PERIPHERALS` input ports (`CAM_LINK`,
+`CAM_FRAME_TOGGLE`) → `MPFS_DISCOVERY_KIT` instance-to-instance wiring.
+Non-BIF HDL-core ports promote automatically (same mechanism as the
+counter's `IRQ`), so `COUNTER_AXI_SLAVE.tcl` needed no change.
+
+**Sim gate (iverilog, Xeon):** `camera_status` **6/6** (new T4b: toggle
+flips on every pulse; reset clears it); counter slave **all pass** (MBX0
+tracks `cam_link_i` after 2FF delay; MBX1 counts 3 toggles as 1/2/3;
+writes to MBX0/1 OKAY-but-ignored; MBX2..4 scratch write/readback; byte
+strobe on MBX2 → 0xCAFE3344). Commit `eacb0da` (7 files, +161/−49).
+
+**Build sequencing note:** `eacb0da` landed *after* the running build's
+synth start (20:56), so the fabric being built now (**v1**) does NOT
+include the mailbox observation path. v1 is still flashed first — its
+value is retiring the CoreI2C unknown (chip-ID read `0x0016` = 0x0477 via
+`i2ctransfer`, full `imx477_init.py` run) plus the counter/mailbox
+regression. The **v2** rebuild (this commit included) is the one that
+produces the M1 verdict: flash → `imx477_init.py` → read `mbx0` (link) and
+`mbx1` (frame count rising = frames flowing) — no LEDs required.
