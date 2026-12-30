@@ -684,4 +684,49 @@ Timeline of the first M1 integration build and the two failures it hit:
 release notes' core-version status table before trusting a reference design's
 pinned VLNVs. A reference design written for an older Libero (video kit:
 v2023.2) can carry core packages the newer tool cannot resolve, and the
-resulting error points at the vault, not the version.
+resulting error points at the vault, not the version.### M1 build attempt 2 — P&R bank-voltage conflict (Dec 29, 20:42–20:49)
+
+Synthesis was clean (rc=0 @ 20:31:56), but the first place & route failed:
+`PLACEROUTE END rc=1` @ 20:42:04, and the FPE stage (which re-runs P&R)
+failed identically. **330 errors = 33 unique pins × 10 re-runs**:
+
+```
+Error: macro is incompatible with this IoBank
+Error: [19138256]: PDCPF-13: Illegal or Invalid assignment to Package pin.
+       [set_io -port_name RPI_GPIO20 -pin_name B14 -fixed true -io_std LVCMOS33 ...]
+```
+
+The 33 pins are every explicit `LVCMOS33` pad in Bank 1: 17 RPi GPIOs,
+12 mikroBUS, 4 MAC/VSC (MDIO_PAD, MAC_0_MDC, VSC_RESETN, VSC_TXDIS_SRESETN).
+Moving Bank 1 VCCI 3.30 → 2.50 (the J45/J46 shunt change) made the 3.3 V IO
+macro incompatible with the bank. Two tooling lessons fell out:
+
+1. **`set_iobank -update_iostd true` does not override explicit per-pin
+   `-io_std`.** A bank-voltage change must be propagated to every per-pin
+   standard in that bank by hand.
+2. **Synthesis does not check IO banks — P&R does.** That is why the 20:25
+   synth probe passed and this only surfaced at place & route. Also:
+   `build_fpga.sh` exits 0 even when a Libero stage fails, and `all` keeps
+   going through failed stages (a failed synth burns ~80 min on pnr+fpe).
+   Sequential stages must be gated on the log's rc markers, not shell `&&`.
+
+The fix: convert exactly those 33 pins to `LVCMOS25` (commit `b7436b1` —
+MAC.pdc ×4, mikroBUS.pdc ×12, RPi.pdc ×17). The 4 `LVCMOS33` pins in
+`MPFS_DISCOVERY_I2C_LOOPBACK.pdc` sit on a different bank and were left
+alone; verify such fixes by cross-checking the failing-pin list against
+per-file LVCMOS33 counts, never by a blanket sed across all PDCs.
+
+Two confirmations from the failure list itself: the 6 `MIPI25` lane pins
+(B11/C11/A10/B10/B12/A12) did **not** error — MIPI25 on a 2.50 V bank is
+valid, the camera IO was right all along. And with J45/J46 on pins 2–3 the
+Bank-1 rail is physically 2.5 V, so LVCMOS25 is the electrically honest
+standard for these idle demo IOs (nothing on the RPi header, mikroBUS socket,
+or Ethernet PHY is used by the camera design; MDIO idles under the PHY's
+pull-up).
+
+**20:49 — gated rebuild launched** (tmux `m1build3`): synth → pnr → fpe with
+each stage gated on its rc marker (`/tmp/m1_build_chain.sh`, markers
+GATE1-FAIL / GATE2-FAIL / BUILD-OK / BUILD-FAIL in `/tmp/m1_b3.log`).
+Project archived as `MPFS_DISCOVERY_stalem1_2055` first (PDC edits are
+copied into the project at creation — the stale-project trap applies to
+constraints too, not just component Tcl).
