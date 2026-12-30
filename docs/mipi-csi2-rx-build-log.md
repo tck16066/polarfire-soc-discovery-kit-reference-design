@@ -823,4 +823,36 @@ value is retiring the CoreI2C unknown (chip-ID read `0x0016` = 0x0477 via
 `i2ctransfer`, full `imx477_init.py` run) plus the counter/mailbox
 regression. The **v2** rebuild (this commit included) is the one that
 produces the M1 verdict: flash → `imx477_init.py` → read `mbx0` (link) and
-`mbx1` (frame count rising = frames flowing) — no LEDs required.
+`mbx1` (frame count rising = frames flowing) — no LEDs required.### Decoder 6.0.0 register map — complete (Dec 29, ~22:35)
+
+The previously-unextracted `0x10`–`0x5c` band, recovered from
+`mipicsi2rxdecoderPF.xml` (core_xml_fileset.zip, staging copy on Xeon).
+17 registers, 32-bit, base from FIC0 map when connected (M2):
+
+| Offset | Register | Notes |
+|---|---|---|
+| 0x00 | IP_VER | RO, reset 0x600000 (identity check) |
+| 0x04 | Control_Register | RW: bit0 Enable/Disable; bit1 IP Reset (WO) |
+| 0x08 | Lane_Config | Num_Of_Lanes[3:0] RO; Max_Num_Of_Lanes[7:4] RO |
+| 0x0c | Data_Width | RO (8) |
+| 0x10 | Number Of Pixels | config mirror |
+| 0x14 | Number of Virtual channels | Number + Max |
+| 0x18 | Input Data Inversion | config mirror |
+| 0x1c | FIFO size | config mirror |
+| 0x20 | Frame resolution | Horizontal + Vertical |
+| 0x24 | Global Interrupt Enable | |
+| 0x28 | **Interrupt Status** | per-source status |
+| 0x2c | **Interrupt Enable** | bits: Frame End, Lanes config Error, SOT Error, **IOD training Failure**, ECC Error, CRC Error, Unsupported Data format |
+| 0x30 | **MIPI Clock Status** | diagnostic |
+| 0x34 | **LP-HS Transition Cycles** | diagnostic |
+| 0x58 | Word Count | |
+| 0x5c | MIPI CAM Data Type | |
+| 0x60 | MIPI Camera Lanes Configuration | RO (0x4) |
+
+**M2 implications:** once the decoder AXI4-Lite is connected to the FIC0
+map (proposed 0x60040000), the interrupt block (0x24/0x28/0x2c) gives
+frame-end / SOT / training-failure / CRC / ECC status as plain CSR reads —
+a second observation path beyond the M1 hardware mailboxes — and 0x30/0x34
+add clock/LP-HS diagnostics. Note the decoder's own IRQ output
+(MIPI_INTERRUPT_O, currently marked unused in IMX477_IF_TOP) could drive
+MSS_INT_F2M like the counter's IRQ does.
