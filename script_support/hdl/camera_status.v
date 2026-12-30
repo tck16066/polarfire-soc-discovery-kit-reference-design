@@ -20,7 +20,7 @@
 //               decoder. Dark = decoder never saw a frame end.
 //
 // BLINK_BITS: heartbeat rate = f_clk / 2^BLINK_BITS (MSB of a free-running
-// counter, 50% duty). Default 27 @ ~148.5 MHz => ~1.1 Hz. The testbench
+// counter, 50% duty). Default 27 @ ~112.5 MHz => ~1.2 Hz. The testbench
 // overrides to 8 for observability.
 // ============================================================================
 module camera_status #(

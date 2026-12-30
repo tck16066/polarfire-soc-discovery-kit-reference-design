@@ -1,9 +1,9 @@
 # PF_CCC_C1 - Milestone 1 parallel-clock PLL (MPFS095T-1FCSG325E).
 # Mirrors the video-kit RAW_BAYER PF_CCC_C1 (PF_CCC 2.2.220) with two changes:
-#   PLL_IN_FREQ_0:  62.5 -> 74.25   (RX_CLK_G = 594 Mbps/lane / DATA_RATIO 8)
-#   GL0_0_OUT_FREQ: 170  -> 148.5   (1 parallel pixel @ 1080p60 RAW8, 2 lanes)
-# VCO = 148.5 x GL0_0_DIV 6 = 891 MHz; PD ref = 74.25 / REFDIV 5 = 14.85 MHz;
-# feedback = 60 (integer). The PLL tracks the sensor's actual lane rate because
+#   PLL_IN_FREQ_0:  62.5 -> 56.25   (RX_CLK_G = 450 Mbps/lane / DATA_RATIO 8)
+#   GL0_0_OUT_FREQ: 170  -> 112.5   (1 parallel pixel @ 2028x1080@50 RAW8, 2 lanes)
+# VCO = 112.5 x GL0_0_DIV 8 = 900 MHz; PD ref = 56.25 / REFDIV 5 = 11.25 MHz;
+# feedback = 80 (integer). The PLL tracks the sensor's actual lane rate because
 # its input is the IOD's recovered clock.
 # Exporting Component Description of PF_CCC_C1 to TCL
 # Family: PolarFireSoC
@@ -46,7 +46,7 @@ create_and_configure_core -core_vlnv {Actel:SgCore:PF_CCC:2.2.220} -component_na
 "GL0_0_BYPASS:0"  \
 "GL0_0_BYPASS_EN:false"  \
 "GL0_0_DEDICATED_USED:false"  \
-"GL0_0_DIV:6"  \
+"GL0_0_DIV:8"  \
 "GL0_0_DIVSTART:0"  \
 "GL0_0_DYNAMIC_PH:false"  \
 "GL0_0_EXPOSE_EN:false"  \
@@ -54,7 +54,7 @@ create_and_configure_core -core_vlnv {Actel:SgCore:PF_CCC:2.2.220} -component_na
 "GL0_0_FABCLK_USED:true"  \
 "GL0_0_FREQ_SEL:false"  \
 "GL0_0_IS_USED:true"  \
-"GL0_0_OUT_FREQ:148.5"  \
+"GL0_0_OUT_FREQ:112.5"  \
 "GL0_0_PHASE_INDEX:0"  \
 "GL0_0_PHASE_SEL:false"  \
 "GL0_0_PLL_PHASE:0"  \
@@ -221,7 +221,7 @@ create_and_configure_core -core_vlnv {Actel:SgCore:PF_CCC:2.2.220} -component_na
 "PLL_FB_CLK_1:GL0_1"  \
 "PLL_FEEDBACK_MODE_0:Post-VCO"  \
 "PLL_FEEDBACK_MODE_1:Post-VCO"  \
-"PLL_IN_FREQ_0:74.25"  \
+"PLL_IN_FREQ_0:56.25"  \
 "PLL_IN_FREQ_1:100"  \
 "PLL_INT_MODE_EN_0:false"  \
 "PLL_INT_MODE_EN_1:false"  \

@@ -7,7 +7,7 @@
 #   G_MAX_LANES is ignored in static mode but still passed),
 #   RAW8 (G_DATAWIDTH_MAX:8 — the 6.0.0 choice enumerating 6/7/8-bit support),
 #   1 parallel pixel per clock (G_NUM_OF_PIXELS:1 -> PIXEL_CLOCK = pixel rate,
-#   ~148.5 MHz for 1080p60 RAW8 over 2 lanes @ 594 Mbps/lane),
+#   ~112.5 MHz for 2028x1080@50fps RAW8 over 2 lanes @ 450 Mbps/lane),
 #   FIFO 12 (documented range 8-14; 12 is the default for 4K),
 #   native parallel format (G_FORMAT:0 — the AXI4-Stream TDATA_O et al. ports
 #   are pruned by the generator in this mode).

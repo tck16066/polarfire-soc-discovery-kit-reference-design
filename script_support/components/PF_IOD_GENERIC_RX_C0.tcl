@@ -4,7 +4,7 @@
 #   RX_IOG_ARCHETYPE: RX_DDRX_L_DYN_X4 -> RX_DDRX_L_DYN_X2  (UNVERIFIED - the
 #   generator validates archetypes at component creation; if X2 is rejected the
 #   build log will say so and we iterate),
-#   DATA_RATE: 500 -> 594  (594 Mbps/lane = 1080p60 RAW8 over 2 lanes; refine
+#   DATA_RATE: 500 -> 450  (450 Mbps/lane = rpi-imx477 2-lane modes;
 #   once the IMX477 register table pins the exact sensor PLL rate).
 # RATIO / DATA_RATIO / DATA_WIDTH / RXCTL_SPLIT_WIDTH kept at kit values.
 # Exporting Component Description of PF_IOD_GENERIC_RX_C0 to TCL
@@ -13,7 +13,7 @@
 # Create and Configure the core component PF_IOD_GENERIC_RX_C0
 create_and_configure_core -core_vlnv {Actel:SystemBuilder:PF_IOD_GENERIC_RX:2.1.117} -component_name {PF_IOD_GENERIC_RX_C0} -params {\
 "CLOCK_DELAY_VALUE:0" \
-"DATA_RATE:594" \
+"DATA_RATE:450" \
 "DATA_RATIO:8" \
 "DATA_WIDTH:7" \
 "DDR_MODE:DDR" \
