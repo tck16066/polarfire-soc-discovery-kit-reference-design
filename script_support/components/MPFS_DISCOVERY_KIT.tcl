@@ -258,6 +258,9 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:clk_train_done"
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:l1_train_done" "FIC_0_PERIPHERALS_0:L1_TRAIN_DONE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:l0_train_done" "FIC_0_PERIPHERALS_0:L0_TRAIN_DONE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:frame_toggle" "FIC_0_PERIPHERALS_0:CAM_FRAME_TOGGLE" }
+# M2 pixel-validity taps (decoder DATA_TYPE_O / WORD_COUNT_O -> MBX0 via counter slave)
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:DATA_TYPE_OBS" "FIC_0_PERIPHERALS_0:DATA_TYPE_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:WORD_COUNT_OBS" "FIC_0_PERIPHERALS_0:WORD_COUNT_OBS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP1" "MSS_WRAPPER_0:MSS_INT_F2M[6:6]" }

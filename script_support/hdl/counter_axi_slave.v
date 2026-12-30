@@ -9,7 +9,8 @@
 // Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
 //            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
 //            0x10 MBX0 = CAM_STATUS (RO: bit0 sticky link; bits[6:1] = M1 diag:
-//                   rxclk level, pll_lock, clk_train_err, clk_train_done, l1, l0)
+//                   rxclk level, pll_lock, clk_train_err, clk_train_done, l1, l0;
+//                   M2 pixel diag: bits[14:7] = DATA_TYPE_O, bits[30:15] = WORD_COUNT_O)
 //            0x14 MBX1 = CAM_FRAMES (RO hardware status: FRAME_END count via toggle CDC)
 //            0x18       MBX2 = RX_CLK_G edge counter (RO; diag)
 //            0x1C-0x20 MBX3..MBX4 (RW scratch, general-purpose debug mailboxes)
@@ -86,7 +87,11 @@ module counter_axi_slave (
     input  wire        clk_train_err_i,     // IOD clock-lane training error
     input  wire        clk_train_done_i,    // IOD clock-lane training done
     input  wire        l1_train_done_i,     // lane-1 bit-alignment training done
-    input  wire        l0_train_done_i      // lane-0 bit-alignment training done
+    input  wire        l0_train_done_i,     // lane-0 bit-alignment training done
+    // M2 pixel-validity taps (decoder packet-header outputs, pixel-clock domain;
+    // quasi-static per frame -- 2FF-synced here; tearing on change is benign for diag):
+    input  wire [7:0]  data_type_i,         // DATA_TYPE_O: MIPI data type (0x2B = RAW10)
+    input  wire [15:0] word_count_i         // WORD_COUNT_O: bytes per line (3240 = OV5647 FULL)
 );
 
     localparam [7:0] REG_COUNTER    = 8'h00;
@@ -135,6 +140,8 @@ module counter_axi_slave (
     reg [5:0]  stat_meta, stat_sync;
     reg        rxclk_d;
     reg [23:0] rxclk_edges;
+    reg [7:0]  dtype_meta, dtype_sync;   // M2 pixel diag: DATA_TYPE_O 2FF sync
+    reg [15:0] wc_meta, wc_sync;         // M2 pixel diag: WORD_COUNT_O 2FF sync
     wire       rxclk_edge = stat_sync[0] ^ rxclk_d;
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
@@ -144,6 +151,8 @@ module counter_axi_slave (
             stat_meta <= 6'd0;     stat_sync <= 6'd0;
             rxclk_d <= 1'b0;
             rxclk_edges <= 24'd0;
+            dtype_meta <= 8'd0;    dtype_sync <= 8'd0;
+            wc_meta <= 16'd0;      wc_sync <= 16'd0;
         end else begin
             cam_link_meta <= cam_link_i;
             cam_link_sync <= cam_link_meta;
@@ -154,6 +163,10 @@ module counter_axi_slave (
             stat_sync <= stat_meta;
             rxclk_d <= stat_sync[0];
             if (rxclk_edge) rxclk_edges <= rxclk_edges + 1'b1;
+            dtype_meta <= data_type_i;
+            dtype_sync <= dtype_meta;
+            wc_meta <= word_count_i;
+            wc_sync <= wc_meta;
         end
     end
     reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
@@ -213,7 +226,7 @@ module counter_axi_slave (
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
                     REG_IRQ_STATUS: begin r_data <= {31'd0, irq_pending}; r_resp <= RESP_OKAY; end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
-                    REG_MBX0:      begin r_data <= {25'd0, stat_sync, cam_link_sync}; r_resp <= RESP_OKAY; end
+                    REG_MBX0:      begin r_data <= {1'b0, wc_sync, dtype_sync, stat_sync, cam_link_sync}; r_resp <= RESP_OKAY; end
                     REG_MBX1:      begin r_data <= frame_count;            r_resp <= RESP_OKAY; end
                     REG_MBX2:      begin r_data <= {8'd0, rxclk_edges}; r_resp <= RESP_OKAY; end
                     REG_MBX3:      begin r_data <= mbx3; r_resp <= RESP_OKAY;   end

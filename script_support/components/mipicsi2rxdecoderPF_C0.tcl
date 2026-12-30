@@ -2,12 +2,13 @@
 # Family: PolarFireSoC
 # Part Number: MPFS095T-1FCSG325E
 # Create and Configure the core component mipicsi2rxdecoderPF_C0
-# MIPI CSI-2 RX decoder 6.0.0 — Milestone 1 configuration:
+# MIPI CSI-2 RX decoder 6.0.0 — Milestone 2 configuration (OV5647 swap):
 #   2-lane static (G_DYNAMIC_LANES_EN:0 -> G_NUM_LANES is the operative field;
 #   G_MAX_LANES is ignored in static mode but still passed),
-#   RAW8 (G_DATAWIDTH_MAX:8 — the 6.0.0 choice enumerating 6/7/8-bit support),
+#   RAW10 (G_DATAWIDTH_MAX:10 — OV5647 FULL 2592x1944 emits RAW10 Bayer, DT 0x2B;
+#   per the data-width addendum: RAW10 -> 10, RAW12 -> 16. M1 ran :8 for the IMX),
 #   1 parallel pixel per clock (G_NUM_OF_PIXELS:1 -> PIXEL_CLOCK = pixel rate,
-#   ~112.5 MHz for 2028x1080@50fps RAW8 over 2 lanes @ 450 Mbps/lane),
+#   87.5 Mpx/s for 2592x1944@15.6fps RAW10 over 2 lanes @ 437.5 Mbps/lane),
 #   FIFO 12 (documented range 8-14; 12 is the default for 4K),
 #   native parallel format (G_FORMAT:0 — the AXI4-Stream TDATA_O et al. ports
 #   are pruned by the generator in this mode).
@@ -19,7 +20,7 @@ create_and_configure_core \
 "G_NUM_OF_PIXELS:1"  \
 "G_INPUT_DATA_INVERT:0"  \
 "G_FIFO_SIZE:12"  \
-"G_DATAWIDTH_MAX:8"  \
+"G_DATAWIDTH_MAX:10"  \
 "G_DYNAMIC_LANES_EN:0"  \
 "G_MAX_LANES:2"  \
 "G_NUM_LANES:2"  \

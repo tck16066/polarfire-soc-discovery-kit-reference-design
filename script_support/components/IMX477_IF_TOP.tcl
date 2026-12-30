@@ -47,6 +47,10 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {l0_train_done} -port_direc
 # Create top level Bus Ports
 sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD_N} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
 sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
+# M2 pixel-validity tap outputs (decoder packet-header fields, whole-bus ports,
+# no pin slicing; kit top -> FIC_0_PERIPHERALS -> counter_axi_slave MBX0)
+sd_create_bus_port -sd_name ${sd_name} -port_name {DATA_TYPE_OBS} -port_direction {OUT} -port_range {[7:0]}
+sd_create_bus_port -sd_name ${sd_name} -port_name {WORD_COUNT_OBS} -port_direction {OUT} -port_range {[15:0]}
 
 # Add AND2_0 instance (training-reset gate: synced TRNG reset AND synced PLL lock)
 sd_instantiate_macro -sd_name ${sd_name} -macro_name {AND2} -instance_name {AND2_0}
@@ -82,7 +86,7 @@ sd_instantiate_macro -sd_name ${sd_name} -macro_name {DFN1} -instance_name {DFN1
 # reset-release + link-indicator source)
 sd_instantiate_macro -sd_name ${sd_name} -macro_name {DFN1} -instance_name {DFN1_2}
 
-# Add mipi_ip_0 instance (decoder 6.0.0, 2-lane static RAW8, 1 px/clk)
+# Add mipi_ip_0 instance (decoder 6.0.0, 2-lane static RAW10, 1 px/clk)
 sd_instantiate_component -sd_name ${sd_name} -component_name {mipicsi2rxdecoderPF_C0} -instance_name {mipi_ip_0}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {mipi_ip_0:TRAINING_DONE_I} -pin_slices {[0:0]}
 sd_create_pin_slices -sd_name ${sd_name} -pin_name {mipi_ip_0:TRAINING_DONE_I} -pin_slices {[1:1]}
@@ -96,8 +100,8 @@ sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:LINE_START_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:LINE_END_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:DATA_PXL0_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:VIRTUAL_CHANNEL_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:DATA_TYPE_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:WORD_COUNT_O}
+# DATA_TYPE_O / WORD_COUNT_O: M2 pixel-validity taps -> top-level bus ports
+# (no longer unused; they prove the decoder parses RAW10: expect 0x2B / 3240)
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:EBD_VALID_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:ECC_ERROR_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:CRC_ERROR_O}
@@ -141,6 +145,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN_I" "mipi_ip_0:ARESETN_I
 sd_connect_pins -sd_name ${sd_name} -pin_names {"ARST_N" "CAM_IOD_0:ARST_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_en" "cam_en" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:frame_end" "mipi_ip_0:FRAME_END_O" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:DATA_TYPE_O" "DATA_TYPE_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:WORD_COUNT_O" "WORD_COUNT_OBS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_frame" "led_frame" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_link" "led_link" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_link" "cam_link" }

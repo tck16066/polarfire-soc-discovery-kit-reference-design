@@ -44,6 +44,9 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {CLK_TRAIN_DONE} -port_dire
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L0_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_FRAME_TOGGLE} -port_direction {IN}
+# M2 pixel-validity taps (whole-bus IN, from IMX477_IF_TOP_0 via kit top):
+sd_create_bus_port -sd_name ${sd_name} -port_name {DATA_TYPE_OBS} -port_direction {IN} -port_range {[7:0]}
+sd_create_bus_port -sd_name ${sd_name} -port_name {WORD_COUNT_OBS} -port_direction {IN} -port_range {[15:0]}
 
 
 # Create top level Bus Ports
@@ -250,6 +253,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CLK_TRAIN_DONE" "COUNTER_AXI_SL
 sd_connect_pins -sd_name ${sd_name} -pin_names {"L1_TRAIN_DONE" "COUNTER_AXI_SLAVE:l1_train_done_i" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"L0_TRAIN_DONE" "COUNTER_AXI_SLAVE:l0_train_done_i" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_FRAME_TOGGLE" "COUNTER_AXI_SLAVE:cam_frame_toggle_i" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"DATA_TYPE_OBS" "COUNTER_AXI_SLAVE:data_type_i" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"WORD_COUNT_OBS" "COUNTER_AXI_SLAVE:word_count_i" }
 
 
 # Add bus interface net connections

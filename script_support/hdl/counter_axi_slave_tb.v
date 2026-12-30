@@ -18,6 +18,9 @@ module counter_axi_slave_tb;
     reg cam_link_i = 0;
     reg cam_frame_toggle_i = 0;
     reg [5:0] cam_status_i = 0;
+    // M2 pixel-validity taps (decoder DATA_TYPE_O / WORD_COUNT_O)
+    reg [7:0]  data_type_i = 0;
+    reg [15:0] word_count_i = 0;
 
     // 125 MHz clock = 8 ns period
     always #4 ACLK = ~ACLK;
@@ -108,7 +111,8 @@ module counter_axi_slave_tb;
         .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i),
         .rxclk_i(cam_status_i[0]), .pll_lock_i(cam_status_i[1]),
         .clk_train_err_i(cam_status_i[2]), .clk_train_done_i(cam_status_i[3]),
-        .l1_train_done_i(cam_status_i[4]), .l0_train_done_i(cam_status_i[5])
+        .l1_train_done_i(cam_status_i[4]), .l0_train_done_i(cam_status_i[5]),
+        .data_type_i(data_type_i), .word_count_i(word_count_i)
     );
 
     // =========================================================================
@@ -536,6 +540,51 @@ module counter_axi_slave_tb;
             errors = errors + 1;
         end else begin
             $display("  PASS: MBX2 is RO (write ignored, counter intact)");
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 11: M2 pixel-validity taps (DATA_TYPE_O / WORD_COUNT_O -> MBX0)
+        // ---------------------------------------------------------------------
+        $display("Test 11: Pixel diagnostics (data type + word count in MBX0)");
+        // Drive a known OV5647 FULL-mode packet header: RAW10 (0x2B), 3240 bytes/line
+        data_type_i  = 8'h2B;
+        word_count_i = 16'd3240;   // 2592 px * 10 bpp / 8 = 3240
+        repeat (5) @(posedge ACLK);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        // cam_link_i is still 1 from Test 8; cam_status_i[0] (rxclk) was toggled
+        // by Test 10, so only the stable pixel-diag fields are checked here.
+        if (read_data[14:7] !== 8'h2B) begin
+            $display("  FAIL: MBX0 bits[14:7] should be 0x2B (RAW10), got 0x%02h", read_data[14:7]);
+            errors = errors + 1;
+        end else if (read_data[30:15] !== 16'd3240) begin
+            $display("  FAIL: MBX0 bits[30:15] should be 3240 (0x0CAC), got %0d (0x%04h)", read_data[30:15], read_data[30:15]);
+            errors = errors + 1;
+        end else if (read_data[31] !== 1'b0) begin
+            $display("  FAIL: MBX0 bit31 should be 0, got 0x%08h", read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX0 packs dtype=0x2B + wc=3240 (OV5647 RAW10 header)");
+        end
+        // Values change -> fields must track (no latching)
+        data_type_i  = 8'h1E;      // RAW8
+        word_count_i = 16'd2400;   // 1920 px * 10 bpp / 8 = 2400 (1080p RAW10 line)
+        repeat (5) @(posedge ACLK);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data[14:7] !== 8'h1E || read_data[30:15] !== 16'd2400) begin
+            $display("  FAIL: MBX0 pixel fields should track updates (dtype 0x%02h wc %0d)", read_data[14:7], read_data[30:15]);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX0 pixel fields track input changes");
+        end
+        // Writes to MBX0 still ignored with the pixel fields present
+        axi_write(8'h00, 32'h10, 32'hFFFFFFFF, 4'b1111, write_resp, write_id);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data[31:27] !== 5'b0) begin
+            $display("  FAIL: MBX0 write should be ignored; upper bits changed (0x%08h)", read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX0 write ignored with pixel fields present");
         end
         $display("");
 
