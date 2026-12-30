@@ -1196,4 +1196,53 @@ alive, reconfigure the decoder to match the sensor's actual output format
 exists in any staged source (rpi driver: 12-bit lists + a single 10-bit mode,
 1332×990; Radxa BSP: RAW10, 4-lane), so matching the decoder UP to the sensor
 is the only path — and it applies equally to an IMX477 swap (same driver, same
-RAW12 mode lists).
+RAW12 mode lists).---
+
+## Correction: camera is a self-clocked RPi HQ form-factor module — INCK hypothesis retracted (Dec 30, 2026)
+
+The operator confirmed the module is a Raspberry Pi HQ Camera (v1.0). This
+retracts the leading hypothesis in the v5.1 verdict section (missing external
+INCK):
+
+- **RPi form-factor camera modules are self-clocked.** They carry an on-board
+  crystal/oscillator, and the RPi CSI connector does not carry a reference
+  clock to the camera. The rpi driver's `devm_clk_get`/`clk_prepare_enable`
+  24 MHz `xclk` is a *declared* fixed clock (DT `clock-frequency`); on RPi it
+  is a software no-op, and the `clk_get_rate != 24 MHz` guard merely reads the
+  declared frequency. J11 having no camera clock pin is therefore not a
+  defect — a self-clocked module needs none. The "host-clock module →
+  J11-incompatible → camera swap" branch is void.
+
+- **Init sequence verified faithful.** `scripts/imx477_init.py` write order
+  (common → IMX378 extra → mode → DPC → stream-on) matches the driver's
+  `imx477_start_streaming` exactly; the driver's only additional step is
+  `__v4l2_ctrl_handler_setup` (user exposure/gain V4L2 controls — not a
+  capture-domain start). Not a configuration gap.
+
+- **Chip-ID anomaly (unresolved).** The silicon consistently reads
+  `0x0016`/`0x0017` = `0x0378` = **IMX378** (verified via r2, r1@0x0016,
+  r1@0x0017). An official HQ Camera is **IMX477 = 0x0477**. This module is
+  therefore likely an IMX378-based compatible/clone rather than a genuine
+  IMX477 HQ. This does not change the self-clocking conclusion, but it is
+  relevant to module quality/reliability and to the init's extra-reg path.
+
+- **Re-oriented diagnosis (leading hypothesis, pending physical check).** The
+  sensor is not capturing internally: die temperature `0x013a` is frozen at
+  `0x00` over 5 reads (that register only updates during an exposure) and MIPI
+  is zero — despite power present (SCCB alive), faithful config, and stream-on
+  (`0x0100=1`) sticky. For a self-clocked module, "I2C/SCCB alive + capture
+  domain dead" narrows to module-internal hardware:
+  - **Crystal not oscillating** (best fit): SCCB/I2C is master-clocked so it
+    works regardless; the pixel array + PLLs need the crystal.
+  - **Analog/pixel power rail** not enabled or current-starved (J11 3.3 V /
+    CAM_EN path).
+  - **Defective / clone module** (consistent with the chip-ID anomaly).
+  Ribbon seating is less likely (I2C + power working implies the module is
+  powered, and its crystal is on the module — seating would not freeze the
+  internal die temp), but remains a cheap check.
+
+- **Next step:** remote probing is exhausted; the evidence points at the
+  module. Physical: reseat the ribbon (verify orientation), check the
+  label/brand and whether a crystal is present, or swap in a known-good camera
+  (fastest discriminator). The decoder widening (`G_DATAWIDTH_MAX:16` for
+  RAW12) stays queued for when a link is alive.
