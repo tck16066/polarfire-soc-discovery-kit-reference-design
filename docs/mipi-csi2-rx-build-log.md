@@ -596,4 +596,92 @@ are staged (`~/fpga/imx477_ref/`: rpi-5.10.y 2-lane tables + radxa
 for /dev/i2c-1 (CoreI2C now on T20/T21), diff the 2-lane vs 4-lane tables to
 isolate lane-count/rate-encoding registers, then power the camera and watch
 LED3/LED4. M1 (this build) proves the fabric chain + pin integrity; the sensor
-side is exercised after.
+side is exercised after.### M1 build attempts — diagnosis log (Dec 29 evening)
+
+Timeline of the first M1 integration build and the two failures it hit:
+
+1. **19:36 — stale-project trap.** First `./scripts/build_fpga.sh all` reused the
+   existing `MPFS_DISCOVERY/` project directory from build 3 and synthesized the
+   OLD `camera_probe` design (zero MIPI mentions in `build_synth.log`, log said
+   "Open existing project"). Lesson: `build_fpga.sh` opens an existing project
+   instead of recreating it — archive `MPFS_DISCOVERY/` before any rebuild whose
+   component Tcl changed, and confirm "Creating a new project" in the log. (The
+   script's own comments document this; it bit us anyway.)
+
+2. **19:44 — fresh build, first real failure.** After archiving, all five MIPI
+   cores downloaded successfully and `PF_CCC_C1` + `MIPI_TRAINING_LITE_C0`
+   generated, but the build died at `components/PF_IOD_GENERIC_RX_C0.tcl`:
+
+   ```
+   Error: Cannot find Spirit core configuration file for vendor:Actel
+          library:SystemBuilder name:PF_IOD_GENERIC_RX version:2.1.110.
+   Error: The command 'create_and_configure_core' failed.
+   ```
+
+3. **Diagnosis rounds (vault archaeology).** Things checked and ruled out:
+   - Core present in the shared vault (`pkg/`, `fs/p0f0/PF_IOD_GENERIC_RX.xml`,
+     index entry) — not a missing download.
+   - Manually extracted the un-extracted filesets (PAGE/TCL for
+     PF_IOD_GENERIC_RX; ADLTCL/TGIGEN_PRESET for its five dependent cores
+     PF_IOD, PF_IOD_GENERIC_RX_UI, PF_LANECTRL, PF_CLK_DIV_DELAY,
+     COREBCLKSCLKALIGN), matching the working cores' `fs/p<N>f<M>` layout —
+     still failed. (Red herring, but the vault now matches a working
+     SystemBuilder core's layout; backup at `/tmp/dep_vault_backup_1955`.)
+   - Family filter: ruled out — `PF_SRAM_AHBL_AXI` (another SystemBuilder core)
+     configured fine in the same build, and Libero's own `debug_iod` command
+     documents PF_IOD_GENERIC_RX on PolarFire SoC.
+   - Parameter validation: ruled out — `rules.tcl`/`core.tcl` do no choice
+     checking, and UG0850 explicitly says "set the number of Data I/Os
+     according to the number of lanes" (IO_NUMBER = lanes = 2 is documented).
+   - Missing presets: ruled out — `genericif_RX_MIPI_DDRX_L_X4.xml` (the preset
+     the generator hardcodes for MIPI mode) exists in PF_IOD's
+     TGIGEN_PRESET_FILESET. Side discovery: vault fileset indices follow
+     **archive order**, not alphabetical (PF_CCC's working layout proved it:
+     Verilog→p1f0, ADLTCL→p1f1).
+   - XML structure: ruled out — the core XML has no `spirit:configurations`
+     section, but neither do the working cores (normal for these generators).
+   - **Bisection:** swapped in the video kit's original 4-lane
+     `PF_IOD_GENERIC_RX_C0.tcl` verbatim → identical error → our parameter
+     edits (IO_NUMBER:2, X2 archetype, DATA_RATE:594) were NOT the cause.
+
+4. **Root cause: core version vs Libero release.** The Libero SoC v2026.1
+   release notes list **PF_IOD_GENERIC_RX 2.1.117** as the production version
+   ("Enhanced configuration guidance for data rate versus fabric clock speed";
+   SPR 01656398 fixes whole-number data-rate handling). The 2.1.110 package we
+   used is 2022-era packaging: the video-kit reference design targets Libero
+   v2023.2/v2024.1 (RAW_BAYER compatibility matrix), and Microchip's own
+   mpfs250-video-kit-drm design uses 2.1.116 with v2025.2. Libero 2026.1's
+   `create_and_configure_core` cannot resolve the old package — and the error
+   text ("Cannot find Spirit core configuration file") misleadingly suggests a
+   missing vault file rather than an unresolvable package generation.
+
+5. **Fix (commit `cbad069`):**
+   - `MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl` + `PF_IOD_GENERIC_RX_C0.tcl`:
+     `PF_IOD_GENERIC_RX:2.1.110` → `:2.1.117`.
+   - Second failure surfaced one component later: `IMX477_IF_TOP.tcl` line 106 —
+     `sd_mark_pins_unused` on the decoder's AXI4-Lite outputs → "Cannot mark
+     pin to unused when it belongs to Bus Interface Pin." Fix: leave the AXI
+     outputs unconnected (inputs stay tied to GND; the decoder's reset
+     `Control_Register=0x1` enables it without any CSR access — fine for M1,
+     which observes via hard ports). The kit's alternative is exploding
+     AXI4Lite_Target_IF into scalar/bus ports and promoting them through the
+     hierarchy; not needed for M1.
+   - The 2-lane params were validated by this build: 2.1.117 accepted
+     IO_NUMBER:2, RX_DDRX_L_DYN_X2, DATA_RATE:594, and pulled
+     COREBCLKSCLKALIGN 3.0.100 in as `PF_IOD_GENERIC_RX_C0_TR`.
+
+6. **20:25 probe → full chain generates:** `PF_IOD_GENERIC_RX_C0` ✓,
+   `mipicsi2rxdecoderPF_C0` 6.0.0 ✓, `CAM_IOD_TIP_TOP` ✓, `IMX477_IF_TOP` ✓,
+   top-level `MPFS_DISCOVERY_KIT` ✓, derived SDC ✓.
+   **SYNTHESIZE rc=0 @ 20:31:56.**
+
+7. **20:32 — pnr → fpe chain launched** (tmux `m1build2`, expect ~85 min based
+   on build 3: 41 min P&R + 43 min FPE). Next: flash via ThinkPad
+   `flash_board.sh`, then first-light readout — LED3 solid = lane training
+   done (sticky), LED4 ~1 Hz heartbeat = decoder frame activity.
+
+**Reusable lesson:** match core versions to the Libero release — check the
+release notes' core-version status table before trusting a reference design's
+pinned VLNVs. A reference design written for an older Libero (video kit:
+v2023.2) can carry core packages the newer tool cannot resolve, and the
+resulting error points at the vault, not the version.
