@@ -855,4 +855,53 @@ frame-end / SOT / training-failure / CRC / ECC status as plain CSR reads —
 a second observation path beyond the M1 hardware mailboxes — and 0x30/0x34
 add clock/LP-HS diagnostics. Note the decoder's own IRQ output
 (MIPI_INTERRUPT_O, currently marked unused in IMX477_IF_TOP) could drive
-MSS_INT_F2M like the counter's IRQ does.
+MSS_INT_F2M like the counter's IRQ does.### v1 flash + first hardware contact (Dec 29, 23:10-23:50)
+
+**v1 built and flashed.** Chain: SYNTHESIZE rc=0 (21:02), PLACEROUTE rc=0
+(22:05), HSS_UPDATE+EXPORT_FPE rc=0 (23:10:38); `.job` 5,820,687 B
+(md5 d68444ded0638ecf1d4313a8b9089d70). v2 (mailbox RTL, `eacb0da`)
+launched 23:11:46 (tmux `m1build4`, log /tmp/m1_b4.log). v1 flashed via
+Thinkpad `flash_board.sh` at 23:14:40: **PROGRAM PASSED / Chain
+programming PASSED** (1m45s). Board regression after reboot: counter
+monotonic (127 -> 129 over 2 s), mbx2/3/4 round-trip 5/5 PASS.
+
+**CoreI2C path hardware-proven.** First exercise of the fabric CoreI2C
+from Linux: `i2ctransfer -y 1 w2@0x1A 0x00 0x16 r2` returned data --
+bus 1 (0x40000200) -> CoreI2C 7.2.101 -> T21/T20 LVCMOS18 -> J11 pins
+13/14 -> sensor ACK + read. The M0 probe had used the RTL SCCB master;
+this confirms the CoreI2C instantiation, clocking (7.2.101, 30 kHz),
+pads, and J11 SCCB wiring all work.
+
+**Sensor discovery: the camera is an IMX378, not an IMX477.** Chip-ID
+reads returned **0x0378** (stable 3/3 + individual-byte reads:
+0x0016=0x03, 0x0017=0x78) = `IMX378_CHIP_ID` (imx477_rpi.c:38), not
+`IMX477_CHIP_ID` 0x0477. The rpi driver family supports both sensors:
+shared mode tables; the imx378 compatible adds `imx378_regs[]`
+(0x3e35=01, 0x4421=08, 0x3ff9=00) applied after the common table. The
+init script was made sensor-aware (detect ID -> apply extras; `8fad4cf`).
+Open question for M1 verdict interpretation: the shared 2028x1080 mode
+table comes from IMX477 silicon; if IMX378 does not honor it, frames may
+not flow -- the board power cycle is the sensor reset path, and
+IMX378-specific tables would be the fallback (rpi driver has none, so
+this would mean sourcing them elsewhere).
+
+**smbus 1.1 on the board is SMBus-framed.** Its
+`write_i2c_block_data(addr, cmd, [vals])` performs an SMBus block write
+(inserts cmd+count bytes) -- wrong framing for the raw SCCB triplet, and
+smbus 1.1 exposes no raw multi-byte I2C write. `write_reg` now shells
+i2ctransfer (the proven path); note an exploratory smbus block-write test
+did put one mis-framed burst on the sensor bus (bytes 03 03 00 16 00 ->
+likely reg 0x0303=0x00 + dangling bytes) -- benign at worst, and the
+full init overwrite + any future power cycle clears it.
+
+**Init run: SUCCESS.** `chip ID OK: 0x0378 -> IMX378 (+3 extra regs)`,
+410 registers written (308 common + 3 extra + 97 mode + 2 DPC) +
+0x0100=1 stream-on, rc=0 (commit `5785a2c`). The sensor is configured
+for 2028x1080@50fps RAW8, 2-lane, 450 Mbps/lane and should be emitting
+MIPI traffic -- not observable on the v1 fabric (no cam2mbx wiring).
+
+**Next:** v2 build completes (~02:20 est) -> flash -> re-init -> read
+mbx0 (CAM_LINK) / mbx1 (CAM_FRAMES) -> M1 verdict. If mbx1 counts
+frames: full RX chain proven end to end. If mbx0=0: training/polarity
+investigation (P/N swap per PDC note). If mbx0=1 but mbx1=0: mode-table
+suspect (IMX378 honoring question above).
