@@ -9,7 +9,7 @@ source components/APB_ARBITER.tcl
 source components/APB_PASS_THROUGH.tcl 
 source components/COUNTER_AXI_SLAVE.tcl
 source components/DEBUG_SLAVE.tcl
-source components/CAMERA_PROBE.tcl
+source components/CAMERA_STATUS.tcl
 build_design_hierarchy
 
 #Sourcing the Tcl files for creating individual components under the top level
@@ -23,7 +23,14 @@ source components/FIC0_INITIATOR.tcl
 source components/MSS_LSRAM.tcl 
 source components/FIC_0_PERIPHERALS.tcl 
 source components/COREI2C_C0.tcl 
-source components/CORE_I2C_C0_0_WRAPPER.tcl 
+source components/CORE_I2C_C0_0_WRAPPER.tcl
+# Milestone 1 MIPI camera chain components (bottom-up dependency order)
+source components/PF_CCC_C1.tcl
+source components/MIPI_TRAINING_LITE_C0.tcl
+source components/PF_IOD_GENERIC_RX_C0.tcl
+source components/mipicsi2rxdecoderPF_C0.tcl
+source components/CAM_IOD_TIP_TOP.tcl
+source components/IMX477_IF_TOP.tcl 
 source components/CoreUARTapb_C0.tcl 
 source components/FIC_3_0x4000_0xxx.tcl 
 source components/FIC_3_0x4xxx_xxxx.tcl 

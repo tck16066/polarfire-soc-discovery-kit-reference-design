@@ -1,17 +1,15 @@
 set_io -port_name RPI_I2C_SDA \
-    -pin_name E18 \
+    -pin_name T20 \
     -fixed true                   \
-    -io_std LVCMOS33              \
-    -CLAMP_DIODE OFF              \
-    -RES_PULL None                \
+    -io_std LVCMOS18              \
+    -RES_PULL UP                \
     -DIRECTION INOUT
 
 set_io -port_name RPI_I2C_SCL \
-    -pin_name F18 \
+    -pin_name T21 \
     -fixed true                   \
-    -io_std LVCMOS33              \
-    -CLAMP_DIODE OFF              \
-    -RES_PULL None                \
+    -io_std LVCMOS18              \
+    -RES_PULL UP                \
     -DIRECTION INOUT
 
 set_io -port_name RPI_GPIO4 \

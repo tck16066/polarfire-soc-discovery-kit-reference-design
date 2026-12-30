@@ -45,8 +45,10 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {LED2} -port_direction {OUT
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED3} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED4} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_EN} -port_direction {OUT}
-sd_create_scalar_port -sd_name ${sd_name} -port_name {SCL} -port_direction {INOUT}
-sd_create_scalar_port -sd_name ${sd_name} -port_name {SDA} -port_direction {INOUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {MIPI_RX_CLK_N} -port_direction {IN} -port_is_pad {1}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {MIPI_RX_CLK_P} -port_direction {IN} -port_is_pad {1}
+sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
+sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD_N} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED5} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED6} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {LED7} -port_direction {OUT}
@@ -196,8 +198,8 @@ sd_instantiate_macro -sd_name ${sd_name} -macro_name {OR2} -instance_name {OR2_L
 
 
 
-# Add CAMERA_PROBE instance (camera SCCB ACK probe - Milestone 0 bring-up)
-sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {camera_probe} -instance_name {CAMERA_PROBE}
+# Add IMX477_IF_TOP_0 instance (MIPI CSI-2 RX chain + camera status - Milestone 1)
+sd_instantiate_component -sd_name ${sd_name} -component_name {IMX477_IF_TOP} -instance_name {IMX477_IF_TOP_0}
 
 
 
@@ -237,17 +239,16 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_3_CLK" 
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_DLL_LOCKS" "MSS_WRAPPER_0:MSS_DLL_LOCKS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_RESETN" "MSS_WRAPPER_0:MSS_RESET_N_F2M" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_TO_FABRIC_RESETN" "MSS_WRAPPER_0:MSS_RESET_N_M2F" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:REF_CLK_50MHz" "REF_CLK_50MHz" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "FIC_0_PERIPHERALS_0:ARESETN" }
-# CAMERA_PROBE connections (camera SCCB ACK probe)
-sd_connect_pins -sd_name ${sd_name} -pin_names {"REF_CLK_50MHz" "CAMERA_PROBE:clk" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "CAMERA_PROBE:rst_n" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"SWITCH2" "CAMERA_PROBE:restart_n" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_EN" "CAMERA_PROBE:cam_en" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"SCL" "CAMERA_PROBE:scl" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"SDA" "CAMERA_PROBE:sda" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"LED3" "CAMERA_PROBE:led_ack_en_hi" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "CAMERA_PROBE:led_ack_en_lo" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:REF_CLK_50MHz" "REF_CLK_50MHz" "IMX477_IF_TOP_0:ACLK_I" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "FIC_0_PERIPHERALS_0:ARESETN" "IMX477_IF_TOP_0:ARST_N" "IMX477_IF_TOP_0:TRNG_RST_N" "IMX477_IF_TOP_0:ARESETN_I" }
+# IMX477_IF_TOP_0 connections (MIPI CSI-2 RX chain - Milestone 1)
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "IMX477_IF_TOP_0:MIPI_RX_CLK_N" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_P" "IMX477_IF_TOP_0:MIPI_RX_CLK_P" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD" "IMX477_IF_TOP_0:MIPI_RXD" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD_N" "IMX477_IF_TOP_0:MIPI_RXD_N" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_EN" "IMX477_IF_TOP_0:cam_en" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"LED3" "IMX477_IF_TOP_0:led_link" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "IMX477_IF_TOP_0:led_frame" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP1" "MSS_WRAPPER_0:MSS_INT_F2M[6:6]" }

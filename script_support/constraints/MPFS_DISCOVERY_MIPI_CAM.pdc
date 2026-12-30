@@ -1,0 +1,54 @@
+# MIPI camera chain (mipi-csi2-rx branch, Milestone 1) - J11 IO.
+# J11 pin<->ball verified vs kit UG Table 7-5. P/N assignment follows the
+# table's first-alternative reading: pin2=B11 -> RX_N0, pin3=C11 -> RX_P0,
+# pin5=A10 -> RX_N1, pin6=B10 -> RX_P1, pin8=B12 -> RX_CKN, pin9=A12 -> RX_CKP.
+# UNRESOLVED RISK: Table 7-5 lists each pair as "RX_x or RX_y" - if lane
+# training never completes (LED3 dark while the sensor streams), swap every
+# P/N assignment below and rebuild.
+# Lane balls are HSIO Bank 1 (VDDI1_5); J45/J46 moved to 2.5 V per UG 2.2.1
+# and BANK_SETTINGS.pdc declares Bank1 2.50. io_std MIPI25 + no pulls follows
+# the video-kit reference design's MIPI pin idiom (RAW_BAYER/io/user.pdc).
+# Y17 (J11 CAM_GPIO) intentionally unconnected. CAM_EN (Y14) is driven high
+# by camera_status (hard-tie; M0 proved configuration-time enable works).
+
+set_io -port_name CAM_EN \
+    -pin_name Y14 \
+    -fixed true \
+    -io_std LVCMOS18 \
+    -DIRECTION OUTPUT
+
+set_io -port_name {MIPI_RXD[0]} \
+    -pin_name C11 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name {MIPI_RXD[1]} \
+    -pin_name B10 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name {MIPI_RXD_N[0]} \
+    -pin_name B11 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name {MIPI_RXD_N[1]} \
+    -pin_name A10 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name MIPI_RX_CLK_N \
+    -pin_name B12 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT
+
+set_io -port_name MIPI_RX_CLK_P \
+    -pin_name A12 \
+    -fixed true \
+    -io_std MIPI25 \
+    -DIRECTION INPUT

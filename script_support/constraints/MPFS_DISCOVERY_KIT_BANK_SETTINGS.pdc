@@ -4,19 +4,13 @@ set_iobank -bank_name Bank0  \
     -vcci 1.80               \
     -fixed true             \
     -update_iostd true
-    
-# BANK1 voltage setting - default J45 set to 1 & 2, comment out if using ALT configuration below
+
+# BANK1 voltage setting - J45/J46 on pins 2 & 3 (2.5 V) for MIPI RX operation.
+# Kit UG 2.2.1: pins 2-3 = "MIPI RX and Ethernet operation"; moved from the
+# 3.30 V default (J45/J46 pins 1 & 2) on 2026-12-29 for Milestone 1. The J11
+# MIPI lane balls (B11/C11/A10/B10/B12/A12) are HSIO Bank 1 = VDDI1_5.
 
 set_iobank -bank_name Bank1  \
-    -vcci 3.30               \
+    -vcci 2.50               \
     -fixed true             \
     -update_iostd true
-    
-# NOTE: BANK1 can also be driven by 2.5v if J45 is set to 2 & 3
-
-# BANK0 voltage setting - ALT J45 set to 2 & 3, uncomment to use
-
-#set_iobank -bank_name Bank1\
-    #-vcci 2.50               \
-    #-fixed true             \
-    #-update_iostd true

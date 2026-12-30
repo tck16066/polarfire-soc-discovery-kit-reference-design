@@ -187,6 +187,7 @@ if { [file exists $project_dir/$project_name.prjx] } {
 	download_core -vlnv {Microchip:SolutionCore:MIPI_TRAINING_LITE:1.0.0} -location {www.microchip-ip.com/repositories/DirectCore}
 	download_core -vlnv {Microchip:SolutionCore:VDMA:1.0.0} -location {www.microchip-ip.com/repositories/DirectCore}
 	download_core -vlnv {Actel:SystemBuilder:PF_IOD_GENERIC_RX:2.1.110} -location {www.microchip-ip.com/repositories/SgCore}
+download_core -vlnv {Actel:SgCore:PF_CCC:2.2.220} -location {www.microchip-ip.com/repositories/SgCore}
 		download_core -vlnv {Actel:DirectCore:COREAHBTOAPB3:3.2.101} -location {www.microchip-ip.com/repositories/DirectCore}
 		download_core -vlnv {Actel:DirectCore:CoreAHBLite:6.1.101} -location {www.microchip-ip.com/repositories/DirectCore}
 		download_core -vlnv {Microsemi:MiV:MIV_RV32:3.1.200} -location {www.microchip-ip.com/repositories/DirectCore} 
@@ -239,7 +240,7 @@ if { [file exists $project_dir/$project_name.prjx] } {
 			-io_pdc "${constraint_path}/MPFS_DISCOVERY_UARTS.pdc" \
 			-io_pdc "${constraint_path}/MPFS_DISCOVERY_7_SEG.pdc" \
 			-io_pdc "${constraint_path}/MPFS_DISCOVERY_I2C_LOOPBACK.pdc" \
-			-io_pdc "${constraint_path}/MPFS_DISCOVERY_CAM_PROBE.pdc" \
+			-io_pdc "${constraint_path}/MPFS_DISCOVERY_MIPI_CAM.pdc" \
 			-fp_pdc "${constraint_path}/SW_PLL.pdc"  
 		
 		organize_tool_files \
@@ -251,7 +252,7 @@ if { [file exists $project_dir/$project_name.prjx] } {
 			-file "${project_dir}/constraint/io/MPFS_DISCOVERY_RPi.pdc" \
 			-file "${project_dir}/constraint/io/MPFS_DISCOVERY_UARTS.pdc" \
 			-file "${project_dir}/constraint/io/MPFS_DISCOVERY_7_SEG.pdc" \
-			-file "${project_dir}/constraint/io/MPFS_DISCOVERY_CAM_PROBE.pdc" \
+			-file "${project_dir}/constraint/io/MPFS_DISCOVERY_MIPI_CAM.pdc" \
 			-file "${project_dir}/constraint/fp/SW_PLL.pdc" \
 			-module {MPFS_DISCOVERY_KIT::work} \
 			-input_type {constraint}        

@@ -445,3 +445,155 @@ plus IOD RX Generic Interface, PLL, one Training Lite per lane, CoreReset_PF.
   RAW8 per spec during integration.
   Next: M1 integration - decoder + companion component TCLs, CoreI2C rewire
   to T21/T20, permanent Y14 CAM_EN drive, lane PDC, sim gate, build.
+---
+
+## 2026-12-29 (late) — Milestone 1: MIPI CSI-2 RX chain integration (code complete, sim-gated, build kicked off)
+
+### Goal
+
+Get IMX477 (RPi HQ) MIPI CSI-2 traffic off the J11 connector and into fabric
+registers/LEDs observable from the board, with zero Linux driver work: M1 is
+proven or falsified by two LEDs.
+
+### Chain topology (bottom-up)
+
+```
+J11 lanes (B11/C11, A10/B10, B12/A12, Bank 1 @ 2.5 V)
+  -> PF_IOD_GENERIC_RX 2.1.110 (2-lane D-PHY RX I/O, per-lane delay lines)
+  -> 2x MIPI_TRAINING_LITE 1.0.0 (per-lane bit alignment, AUTO_RE_TRAINING:1)
+  -> CAM_IOD_TIP_TOP (training-done AND2 aggregate; reset gating)
+  -> mipicsi2rxdecoderPF 6.0.0 (2-lane static, RAW8, 1 px/clk, FIFO 12)
+  -> PF_CCC_C1 2.2.220 (PLL: RX_CLK_G ~74.25 MHz -> PARALLEL_CLK ~148.5 MHz)
+  -> camera_status (cam_en hard-tie Y14, LED3 sticky link, LED4 heartbeat)
+  all wrapped in IMX477_IF_TOP, instantiated in MPFS_DISCOVERY_KIT as
+  IMX477_IF_TOP_0 (replaces the M0 CAMERA_PROBE instance).
+```
+
+### Block-by-block rationale
+
+**PF_IOD_GENERIC_RX_C0** — kit component with lane-count changes only:
+`IO_NUMBER:4->2`, `RXD_SPLIT_WIDTH:4->2`, `RX_IOG_ARCHETYPE:RX_DDRX_L_DYN_X4
+->RX_DDRX_L_DYN_X2` (**UNVERIFIED** — the generator validates archetypes at
+component creation; if X2 is rejected the build log says so and we iterate),
+`DATA_RATE:500->594` (594 Mbps/lane = 1080p60 RAW8 over 2 lanes). RATIO/DATA_
+RATIO/DATA_WIDTH/RXCTL_SPLIT_WIDTH kept at kit values (semantics not derived;
+the kit's 4+1-lane config is the only reference).
+
+**MIPI_TRAINING_LITE_C0** — verbatim kit component (`AUTO_RE_TRAINING:1`).
+Two instances (one per lane). With AUTO_RE_TRAINING the core uses
+TAP_DELAYS_I/VALID_WIN_LEN_I/FALSE_FLG_THRESHOLD_I; CAM_IOD_TIP_TOP ties them
+to the kit's constants (`00001010`, `00000111`, `1010`) verbatim.
+
+**CAM_IOD_TIP_TOP** — kit wrapper reduced 4 lanes -> 2: AND4 aggregate ->
+AND2, L2/L3 instances/slices/ports removed. Reset gating verbatim:
+`RESET_CAM_TRAIN` (CORERESET, clocked by RX_CLK_G) releases the training cores
+only when `FABRIC_RESET_N & CLK_TRAIN_DONE` (AND2_0); the two per-lane
+`TRAINING_DONE_O` feed AND2_1 -> `training_done_o`.
+
+**mipicsi2rxdecoderPF_C0** — 6.0.0 with the XML's parameter names (the video
+kit's 5.1.0 `g_DATAWIDTH/g_LANE_WIDTH/g_NO_OF_VC` no longer exist):
+`G_NUM_LANES:2` (static: `G_DYNAMIC_LANES_EN:0` makes G_NUM_LANES operative,
+G_MAX_LANES ignored-but-passed), `G_DATAWIDTH_MAX:8` (RAW8), `G_NUM_OF_PIXELS:1`
+(PIXEL_CLOCK = pixel rate ~148.5 MHz; DATA_PXL0_O carries the pixel),
+`G_FIFO_SIZE:12`, `G_FORMAT:0` (native parallel — the AXI4-Stream TDATA_O et al.
+ports are pruned by the generator in this mode).
+
+**PF_CCC_C1** — kit PLL retuned for our rate: `PLL_IN_FREQ_0:62.5->74.25`
+(RX_CLK_G = 594/8), `GL0_0_OUT_FREQ:170->148.5`. VCO = 148.5 x 6 = 891 MHz;
+PD ref = 74.25/5 = 14.85 MHz; feedback = 60 (integer). The PLL input is the
+IOD's recovered clock, so PARALLEL_CLK tracks the sensor's actual lane rate.
+
+**camera_status** (new HDL core, `hdl/camera_status.v` + TB) — everything
+clocked by PARALLEL_CLK so the outputs die with the camera (correct: no camera
+=> no LEDs):
+- `cam_en` = constant 1'b1 -> Y14 (M0 proved config-time enable works; no
+  register, no software).
+- `led_link` (LED3/U20): 2FF-synced + sticky `training_done` — solid = IOD/
+  training chain came up; dark = it never did.
+- `led_frame` (LED4/U21): sticky `frame_seen` gated MSB of a free-running
+  blink counter, `BLINK_BITS=27` default => ~1.1 Hz @ 148.5 MHz; TB overrides
+  to 8. Blinking = frames through the decoder; dark = no FRAME_END ever.
+
+**Decoder reset/lock chain** (mirrors kit IMX334_IF_TOP): `DFN1_2` syncs
+`training_done_o` into the RX_CLK_G domain; its Q is the synchronized reset
+release for `RESET_CAM_DEC`/`RESET_CAM_PIX` **and** drives the decoder's
+per-lane `TRAINING_DONE_I[1:0]` (both bits from the aggregate — clean release,
+same domain as CAM_CLOCK_I). `DFN1_1` syncs the CCC PLL lock; `AND2_0` gates
+it with the synced TRNG reset -> `CAM_PLL_LOCK_I` + training reset release.
+`RESET_CAM_DEC/PIX` tie INIT_DONE/FPGA_POR_N to VCC (the kit fed a top-level
+INIT_DONE port; ours is gated by EXT_RST_N <- DFN1_2_Q and PLL_LOCK <-
+DFN1_1_Q, strictly later than fabric init anyway).
+
+**Decoder AXI4-Lite tied off** (M1 decision): inputs AWVALID/AWADDR/WVALID/
+WDATA/BREADY/ARVALID/ARADDR/RREADY -> GND; all eight outputs marked unused.
+The CSR block is unreachable from fabric in M1 — observation is via hard ports
+only. M2 (capture) will wire the decoder CSRs + pixel bus into the FIC0
+interconnect (DEBUG_SLAVE window 0x60030000 is the natural home; NUM_SLAVES:4
+would grow).
+
+### Pin / constraint changes
+
+- **New `constraints/MPFS_DISCOVERY_MIPI_CAM.pdc`** (replaces CAM_PROBE.pdc):
+  CAM_EN Y14 LVCMOS18 OUTPUT; six lane pins `-io_std MIPI25 -fixed true
+  -DIRECTION INPUT` on B11/C11 (lane 0 pair), A10/B10 (lane 1 pair), B12/A12
+  (clock pair). P/N assignment follows UG Table 7-5's first-alternative
+  reading (lower pin number = N side). **UNRESOLVED RISK:** the table lists
+  each pair as "RX_x or RX_y"; if training never completes (LED3 dark while
+  the sensor streams), swap every P/N and rebuild.
+- **`MPFS_DISCOVERY_RPi.pdc`**: RPI_I2C_SDA E18->T20, RPI_I2C_SCL F18->T21,
+  LVCMOS33->LVCMOS18, RES_PULL None->UP, CLAMP_DIODE OFF removed. The fabric
+  CoreI2C (@ 0x40000200 = /dev/i2c-1) now reaches the J11 SCCB pins through
+  the existing wrapper — no wrapper change, no device-tree change. The RPi
+  40-pin header keeps its other 18 GPIO pins.
+- **`MPFS_DISCOVERY_KIT_BANK_SETTINGS.pdc`**: Bank1 `-vcci 3.30 -> 2.50` —
+  J45/J46 are physically on pins 2-3 (UG 2.2.1 "MIPI RX and Ethernet
+  operation") since 2026-12-29; the PDC must describe the board as built.
+- **`MPFS_DISCOVERY_KIT.tcl`**: SCL/SDA probe ports deleted; MIPI_RX_CLK_N/P +
+  MIPI_RXD[1:0]/MIPI_RXD_N[1:0] pad ports added; CAMERA_PROBE instance and its
+  8 connections replaced by IMX477_IF_TOP_0 (ACLK_I/ARESETN_I joined to the
+  existing REF_CLK_50MHz / RESETN_FIC_0_CLK nets; ARST_N/TRNG_RST_N/ARESETN_I
+  all from RESETN_FIC_0_CLK; cam_en/led_link/led_frame to Y14/LED3/LED4).
+  SWITCH2 keeps its CLOCKS_AND_RESETS EXT_RST_N job.
+- **Retired:** `camera_probe.v`/`camera_probe_tb.v` stay in `hdl/` for history
+  but are no longer imported (`hdl_source.tcl` now imports `camera_status.v`);
+  `CAMERA_PROBE.tcl` component removed from `recursive.tcl` (replaced by
+  `CAMERA_STATUS.tcl`); CAM_PROBE.pdc deleted. The M0 LED3/LED4 readout is
+  superseded by the M1 indicators.
+
+### Build-order wiring
+
+- `recursive.tcl`: CAMERA_STATUS in the HDL group; camera chain components
+  sourced bottom-up after CORE_I2C_C0_0_WRAPPER: PF_CCC_C1, MIPI_TRAINING_LITE_
+  C0, PF_IOD_GENERIC_RX_C0, mipicsi2rxdecoderPF_C0, CAM_IOD_TIP_TOP,
+  IMX477_IF_TOP (each instantiates only earlier-sourced components; CORERESET
+  is reused for all three reset instances).
+- ROOT.tcl: `download_core` gains `Actel:SgCore:PF_CCC:2.2.220` (our PF_CCC_C1
+  pins it; the IOD's dependentCores also name it). The PF_IOD_GENERIC_RX
+  dependentCores (PF_IOD, PF_IOD_GENERIC_RX_UI, PF_LANECTRL,
+  PF_CLK_DIV_DELAY, COREBCLKSCLKALIGN) are deliberately NOT pinned — the video
+  kit proves auto-resolution works; if generation fails on a missing dependent
+  the error names it and we add the line.
+- io_pdc list: CAM_PROBE.pdc -> MIPI_CAM.pdc (both occurrences).
+
+### Verification status
+
+- `camera_status` sim gate: **5/5 PASS** (iverilog on Xeon; reset state,
+  sticky link set+hold, dark-without-frames, 4 heartbeat edges/768 clocks at
+  BLINK_BITS=8, re-reset clears).
+- Everything else is generator-validated: component creation, SmartDesign
+  generation, and synthesis will each fail loudly on a wrong pin name, bad
+  archetype, or missing dependent core. Expected first-build failure candidates
+  (in order): (1) RX_DDRX_L_DYN_X2 archetype rejected, (2) a 6.0.0 pin name
+  mismatch (FRAME_VALID_VC0..3_O assumed unconditional; TRAINING_DONE_I[1:0]
+  width assumed pruned to 2 lanes), (3) MIPI25 io_std not available on our
+  Bank-1 balls, (4) PF_IOD dependent core missing from the vault.
+
+### IMX477 init (still pending — M1b)
+
+The sensor emits no MIPI traffic until programmed over SCCB. Register tables
+are staged (`~/fpga/imx477_ref/`: rpi-5.10.y 2-lane tables + radxa
+`sensor_1080p60fps_regs` 4-lane). M1b plan: convert to an i2c-setinit script
+for /dev/i2c-1 (CoreI2C now on T20/T21), diff the 2-lane vs 4-lane tables to
+isolate lane-count/rate-encoding registers, then power the camera and watch
+LED3/LED4. M1 (this build) proves the fabric chain + pin integrity; the sensor
+side is exercised after.
