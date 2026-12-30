@@ -106,7 +106,9 @@ module counter_axi_slave_tb;
         .RID(RID), .RDATA(RDATA), .RRESP(RRESP), .RLAST(RLAST),
         .RVALID(RVALID), .RREADY(RREADY), .RUSER(RUSER),
         .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i),
-        .cam_status_i(cam_status_i)
+        .rxclk_i(cam_status_i[0]), .pll_lock_i(cam_status_i[1]),
+        .clk_train_err_i(cam_status_i[2]), .clk_train_done_i(cam_status_i[3]),
+        .l1_train_done_i(cam_status_i[4]), .l0_train_done_i(cam_status_i[5])
     );
 
     // =========================================================================

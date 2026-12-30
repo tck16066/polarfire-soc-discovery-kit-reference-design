@@ -251,7 +251,12 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"LED3" "IMX477_IF_TOP_0:led_link
 sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "IMX477_IF_TOP_0:led_frame" }
 # Camera status -> counter-slave hardware mailboxes (MBX0 link / MBX1 frames)
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:cam_link" "FIC_0_PERIPHERALS_0:CAM_LINK" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:cam_status" "FIC_0_PERIPHERALS_0:CAM_STATUS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:rxclk_obs" "FIC_0_PERIPHERALS_0:RXCLK_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:pll_lock_obs" "FIC_0_PERIPHERALS_0:PLL_LOCK_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:clk_train_err" "FIC_0_PERIPHERALS_0:CLK_TRAIN_ERR" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:clk_train_done" "FIC_0_PERIPHERALS_0:CLK_TRAIN_DONE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:l1_train_done" "FIC_0_PERIPHERALS_0:L1_TRAIN_DONE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:l0_train_done" "FIC_0_PERIPHERALS_0:L0_TRAIN_DONE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:frame_toggle" "FIC_0_PERIPHERALS_0:CAM_FRAME_TOGGLE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }

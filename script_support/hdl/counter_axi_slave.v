@@ -80,7 +80,13 @@ module counter_axi_slave (
     // Camera-status inputs (M1 observation; pixel-clock domain signals):
     input  wire        cam_link_i,          // sticky training-done (2FF'd upstream)
     input  wire        cam_frame_toggle_i,  // toggles once per decoder FRAME_END
-    input  wire [5:0]  cam_status_i         // M1 diag: {l0,l1,clk_done,clk_err,pll_lock,rxclk}
+    // M1 diagnostic inputs (FABCLK-domain observation of the RX chain):
+    input  wire        rxclk_i,             // RX_CLK_G level (recovered clock lane)
+    input  wire        pll_lock_i,          // PF_CCC_C1 pixel PLL lock
+    input  wire        clk_train_err_i,     // IOD clock-lane training error
+    input  wire        clk_train_done_i,    // IOD clock-lane training done
+    input  wire        l1_train_done_i,     // lane-1 bit-alignment training done
+    input  wire        l0_train_done_i      // lane-0 bit-alignment training done
 );
 
     localparam [7:0] REG_COUNTER    = 8'h00;
@@ -119,7 +125,9 @@ module counter_axi_slave (
     reg cam_link_meta, cam_link_sync;
     reg ft_meta, ft_sync;
     reg [31:0] frame_count;
-    // M1 diagnostics: cam_status_i[5:0] = {l0_done, l1_done, clk_train_done,
+    wire [5:0] cam_status = {l0_train_done_i, l1_train_done_i, clk_train_done_i,
+                             clk_train_err_i, pll_lock_i, rxclk_i};
+    // M1 diagnostics: cam_status = {l0_done, l1_done, clk_train_done,
     // clk_train_error, pll_lock, rxclk}. Bits 1..5 are quasi-static status
     // (2FF synced); bit 0 (rxclk = recovered MIPI clock, ~56 MHz) is also
     // 2FF synced, then edge-detected into rxclk_edges so
@@ -142,7 +150,7 @@ module counter_axi_slave (
             ft_meta <= cam_frame_toggle_i;
             ft_sync <= ft_meta;
             if (ft_meta ^ ft_sync) frame_count <= frame_count + 1'b1;
-            stat_meta <= cam_status_i;
+            stat_meta <= cam_status;
             stat_sync <= stat_meta;
             rxclk_d <= stat_sync[0];
             if (rxclk_edge) rxclk_edges <= rxclk_edges + 1'b1;
