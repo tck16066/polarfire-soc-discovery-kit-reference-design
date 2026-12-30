@@ -41,7 +41,6 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {frame_toggle} -port_direct
 # Create top level Bus Ports
 sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD_N} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
 sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
-sd_create_bus_port -sd_name ${sd_name} -port_name {cam_io_ctrl} -port_direction {IN} -port_range {[3:0]}
 
 # Add AND2_0 instance (training-reset gate: synced TRNG reset AND synced PLL lock)
 sd_instantiate_macro -sd_name ${sd_name} -macro_name {AND2} -instance_name {AND2_0}
@@ -125,11 +124,6 @@ sd_mark_pins_unused -sd_name ${sd_name} -pin_names {CAM_IOD_0:L1_LP_DATA}
 # Add CAMERA_STATUS instance (M1 first-light observation block)
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {camera_status} -instance_name {CAMERA_STATUS}
 
-# Add CAM_IO_SWAP instance (M1 debug: runtime J11 polarity/lane-order swap,
-# ctrl = mbx3[3:0] from the counter slave; reset value 0 = PDC assignment)
-sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {cam_io_swap} -instance_name {CAM_IO_SWAP}
-sd_connect_pins -sd_name ${sd_name} -pin_names {"cam_io_ctrl" "CAM_IO_SWAP:ctrl" }
-
 # Add scalar net connections
 sd_create_scalar_net -sd_name ${sd_name} -net_name {DFN1_2_Q}
 sd_connect_net_to_pins -sd_name ${sd_name} -net_name {DFN1_2_Q} -pin_names {"RESET_CAM_DEC:EXT_RST_N" "RESET_CAM_PIX:EXT_RST_N" "DFN1_2:Q" "mipi_ip_0:TRAINING_DONE_I[0:0]" "mipi_ip_0:TRAINING_DONE_I[1:1]" "CAMERA_STATUS:training_done" }
@@ -146,10 +140,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_frame" "led_f
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_link" "led_link" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_link" "cam_link" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:frame_toggle" "frame_toggle" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "CAM_IO_SWAP:clk_n_i" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_P" "CAM_IO_SWAP:clk_p_i" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IO_SWAP:clk_p_o" "CAM_IOD_0:RX_CLK_P" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IO_SWAP:clk_n_o" "CAM_IOD_0:RX_CLK_N" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "CAM_IOD_0:RX_CLK_N" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_P" "CAM_IOD_0:RX_CLK_P" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_DEC:CLK" "DFN1_2:CLK" "PF_CCC_C1_0:REF_CLK_0" "CAM_IOD_0:RX_CLK_G" "mipi_ip_0:CAM_CLOCK_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_DEC:FABRIC_RESET_N" "mipi_ip_0:RESET_N_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_PIX:CLK" "DFN1_0:CLK" "DFN1_1:CLK" "PF_CCC_C1_0:OUT0_FABCLK_0" "mipi_ip_0:PIXEL_CLOCK_I" "CAMERA_STATUS:clk" }
@@ -159,10 +151,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"DFN1_1:D" "PF_CCC_C1_0:PLL_LOCK
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DFN1_2:D" "CAM_IOD_0:training_done_o" }
 
 # Add bus net connections
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD" "CAM_IO_SWAP:rxd_i" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD_N" "CAM_IO_SWAP:rxd_n_i" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IO_SWAP:rxd_o" "CAM_IOD_0:RXD" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IO_SWAP:rxd_n_o" "CAM_IOD_0:RXD_N" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD" "CAM_IOD_0:RXD" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RXD_N" "CAM_IOD_0:RXD_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L0_RXD_DATA" "mipi_ip_0:L0_HS_DATA_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L1_RXD_DATA" "mipi_ip_0:L1_HS_DATA_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L0_LP_DATA_N" "mipi_ip_0:L0_LP_DATA_N_I" }

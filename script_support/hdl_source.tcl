@@ -4,4 +4,3 @@ import_files -library work -hdl_source hdl/APB_PASS_THROUGH.v
 import_files -library work -hdl_source hdl/counter_axi_slave.v
 import_files -library work -hdl_source hdl/debug_slave.v
 import_files -library work -hdl_source hdl/camera_status.v
-import_files -library work -hdl_source hdl/cam_io_swap.v

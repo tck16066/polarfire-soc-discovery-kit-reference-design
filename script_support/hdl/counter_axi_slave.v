@@ -10,9 +10,7 @@
 //            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
 //            0x10 MBX0 = CAM_LINK (RO hardware status: bit0 = sticky training-done)
 //            0x14 MBX1 = CAM_FRAMES (RO hardware status: FRAME_END count via toggle CDC)
-//            0x18 MBX2, 0x20 MBX4 (RW scratch, general-purpose debug mailboxes)
-//            0x1C MBX3 = CAM_IO_CTRL (RW: low nibble drives the J11 MIPI
-//                   polarity/lane-order swap mux in IMX477_IF_TOP - M1 debug)
+//            0x18-0x20 MBX2..MBX4 (RW scratch, general-purpose debug mailboxes)
 //            Writes to MBX0/MBX1 return OKAY but are ignored (hardware-owned).
 //            Camera-status inputs cam_link_i / cam_frame_toggle_i come from
 //            camera_status (pixel-clock domain); synced/edge-detected here.
@@ -79,9 +77,7 @@ module counter_axi_slave (
 
     // Camera-status inputs (M1 observation; pixel-clock domain signals):
     input  wire        cam_link_i,          // sticky training-done (2FF'd upstream)
-    input  wire        cam_frame_toggle_i,  // toggles once per decoder FRAME_END
-    // Camera IO control (M1 debug): MBX3 low nibble -> J11 polarity/lane swap mux
-    output wire [3:0]  cam_io_ctrl_o
+    input  wire        cam_frame_toggle_i   // toggles once per decoder FRAME_END
 );
 
     localparam [7:0] REG_COUNTER    = 8'h00;
@@ -110,7 +106,7 @@ module counter_axi_slave (
     reg [31:0] counter;
     reg [31:0] heartbeat;
     reg [31:0] base;
-    reg [31:0] mbx2, mbx3, mbx4; // mbx3[3:0] = cam_io_ctrl_o (J11 swap ctrl); mbx2/4 scratch
+    reg [31:0] mbx2, mbx3, mbx4; // debug mailboxes (RW scratch; MBX0/1 are hardware status now)
 
     // ---------------- camera-status observation (hardware-driven MBX0/MBX1) ----
     // cam_link_i: quasi-static level from the pixel domain -> 2FF sync.
@@ -133,10 +129,6 @@ module counter_axi_slave (
             if (ft_meta ^ ft_sync) frame_count <= frame_count + 1'b1;
         end
     end
-    // MBX3 low nibble -> J11 polarity/lane-order swap mux (quasi-static config;
-    // the mux is combinational and AUTO_RE_TRAINING absorbs ctrl transients).
-    assign cam_io_ctrl_o = mbx3[3:0];
-
     reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
