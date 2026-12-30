@@ -1334,4 +1334,55 @@ unused, and both can ride the existing mailbox path as diagnostics.
 (DATA_TYPE_O / WORD_COUNT_O -> spare mbx0 bits, no new registers or driver changes) as a
 diagnostic build; (2) then the stream->DDR capture core per §6.1 —
 `hdl/AXI4_STREAM_DATA_GENERATOR/` is available as TB stimulus, and `counter_axi_slave_burst_tb.v`
-shows the burst-capable slave pattern the capture path should mirror.
+shows the burst-capable slave pattern the capture path should mirror.---
+
+## M2 pixel-validity diagnostic: decoder parses OV5647 RAW10 end-to-end — word count 3240, data type 0x2B on hardware (Dec 30, 2026)
+
+**Change (commit `33bdd61`):** decoder `G_DATAWIDTH_MAX:8 -> 10` (RAW10); decoder
+packet-header outputs `DATA_TYPE_O[7:0]` / `WORD_COUNT_O[15:0]` un-marked-unused and
+tapped into MBX0 bits [14:7] / [30:15] via whole-bus ports (no pin slicing — the v5
+lesson) IMX477_IF_TOP -> FIC_0_PERIPHERALS -> counter_axi_slave. MBX0 bits [6:0]
+unchanged — backward compatible with every board script and observer. counter_axi_slave
+TB Test 11 added; iverilog gate: ALL TESTS PASSED (11/11) + burst regression passed,
+lint silent.
+
+**Build:** gated chain, all stages rc=0 — synth 12:05->12:13, P&R 12:13->13:38 (85 min,
+16 multi-pass iterations; the router worked harder on the RAW10 netlist and closed
+clean), FPE 13:38->14:47 (69 min). `.job` 5,820,523 B md5
+`090e330ddf689bbf6ac373ee3680c224`. v5.1 project archived as
+`MPFS_DISCOVERY_m1_v5_1_done`; ThinkPad recovery copy kept as
+`~/fpga/MPFS_DISCOVERY_v5_1.job`. Flash: PROGRAM PASSED / Chain programming PASSED
+(1 m 42 s); fabric digest `9212bff2...`.
+
+**Board verdict — PASS.** After reboot the link retrained by itself (the sensor kept
+streaming through the flash — never power-cycled; IOD AUTO_RE_TRAINING did the work
+unattended). The pre-init mailbox already showed the verdict:
+
+| Read | mbx0 | mbx1 | Note |
+|---|---|---|---|
+| pre-init | 0x065415F5 | 0x269 | auto-retrain; ~617 frames since boot |
+| post-init +2 s | 0x065415F5 | 0x29A | init re-run: chip ID 0x5647, 93 writes |
+| +4 s | 0x065415F7 | 0x2BC | +34 frames / ~2.1 s = ~16 fps |
+
+mbx0 decode: bits[6:0] = 0x75/0x77 (rxclk level toggling; link, pll_lock,
+clk_train_done, l0/l1 done, err clear — full training); bits[14:7] = **0x2B = RAW10**;
+bits[30:15] = **3240 = 2592 x 10 / 8** — exactly the OV5647 FULL-mode line byte count.
+Exact arithmetic: (3240 << 15) | (0x2B << 7) | 0x75 = 106,173,941 = 0x065415F5.
+
+**The decoder parses OV5647 RAW10 packets end-to-end:** correct data type, correct word
+count, correct frame rate (15.63 fps design, ~16 measured). The pixel path is confirmed
+at the packet level — the last unknown before the DDR capture core.
+
+**Pixel-clock note (matters for the capture build):** PIXEL_CLOCK_I = RX_CLK_G x 2
+~ 109.4 MHz actual vs the OV5647 FULL-mode pixel rate of 87.5 Mpx/s (25% high).
+Harmless here — DATA_TYPE_O / WORD_COUNT_O / FRAME_END_O are parser-domain outputs
+(the frame count proves it) and DATA_PXL0_O stays unused. The capture build
+(G_FORMAT:1, stream -> DDR) must first retune PF_CCC_C1 so the parallel/stream side
+runs at the true pixel rate (87.5 MHz = RX_CLK_G x 1.6 at the actual 437.5 Mbps/lane);
+exact CCC divider plan TBD.
+
+**Next (M2 capture):** stream -> DDR frame writer per build spec §6.1 (TDATA/TVALID/
+TLAST/TUSER[0]=SOF, no TREADY), G_FORMAT:0 -> 1, DT reserved-memory carve-out
+0x90000000 / 16 MB (meta-tkemp), fabric -> DDR via the existing interconnect path
+(FIC_0_PERIPHERALS:AXI4mmaster0 -> MSS_WRAPPER:FIC_0_AXI4_INITIATOR). TB stimulus:
+hdl/AXI4_STREAM_DATA_GENERATOR.
