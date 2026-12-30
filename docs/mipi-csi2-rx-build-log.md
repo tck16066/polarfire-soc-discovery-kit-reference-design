@@ -962,3 +962,17 @@ fd26194), sim re-verified 16/16 PASS, failed project archived
 (MPFS_DISCOVERY_v3_fail1), chain restarted 01:52 (fresh log).
 Lesson candidate: keep hand-written RTL in styles the Libero core
 generator has proven with (camera_status/counter_axi_slave style).
+**v3 fail 2 + real root cause (01:48-01:55).** Restart with conservative
+Verilog (fd26194) failed identically (IF_TOP line 130; no cam_io_swap core
+in the creation list) — so style was NOT the cause. Real root cause:
+`sd_instantiate_hdl_core` only sees HDL cores registered via
+`create_hdl_core` in a component Tcl sourced from
+MPFS_DISCOVERY_KIT_recursive.tcl (the CAMERA_STATUS.tcl pattern).
+cam_io_swap had the hdl_source.tcl import but no component Tcl and no
+source line — Libero read the file, silently created no core, and the
+instantiation failed. Fix: components/CAM_IO_SWAP.tcl (create_hdl_core,
+plain IO core, no BIF) + `source components/CAM_IO_SWAP.tcl` after
+CAMERA_STATUS in the recursive script. The fd26194 style rewrite is kept
+(equivalent, sim-verified 16/16). Lesson: a new HDL module needs THREE
+registrations — hdl_source.tcl import, components/<NAME>.tcl with
+create_hdl_core, and the recursive-script source line.
