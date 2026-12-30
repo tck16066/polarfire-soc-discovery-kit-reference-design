@@ -904,4 +904,47 @@ MIPI traffic -- not observable on the v1 fabric (no cam2mbx wiring).
 mbx0 (CAM_LINK) / mbx1 (CAM_FRAMES) -> M1 verdict. If mbx1 counts
 frames: full RX chain proven end to end. If mbx0=0: training/polarity
 investigation (P/N swap per PDC note). If mbx0=1 but mbx1=0: mode-table
-suspect (IMX378 honoring question above).
+suspect (IMX378 honoring question above).### M1 v2 verdict + cam_io_swap: runtime polarity exploration (Dec 30, 01:24-01:40)
+
+**v2 flashed and judged.** v2 `.job` (md5 21832c49cb13b058c10572d112176b34,
+5,820,910 B) flashed 01:27:17 — PROGRAM PASSED (1m35s); build-3 recovery
+image snapshotted on the Thinkpad first (190caca6…). Post-reboot regression
+PASS (counter 122→124/2 s, mbx2 round-trip). Init: chip ID 0x0378 → IMX378,
+410 writes + stream-on, rc=0.
+
+**Verdict: sensor side proven, fabric RX side dark.**
+- `mbx0` CAM_LINK = 0 — training-done never latched (sticky).
+- `mbx1` CAM_FRAMES = 1 → 1 over 3 s — one FRAME_END at boot (decoder
+  reset glitch or a frame during the v1-era streaming boot window), then
+  nothing while the sensor reports streaming.
+- **SCCB readback 12/12 OK** (two "mismatches" were case only: 0xc4/0x6c):
+  0x0100=0x01 streaming, 0x0136=0x18, IMX378 extras 0x3E35/0x4421/0x3FF9,
+  mode regs 0x0342-44 + 0x3F57, DPC 0x0B05/06. The sensor accepted the
+  whole shared table → configuration is not the problem.
+
+**Suspect ranking:** (1) J11 P/N assignment — the UG Table 7-5 lists each
+pair ambiguously ("RX_x or RX_y"); the PDC header documented exactly this
+fallback ("if lane training never completes while the sensor streams, swap
+every P/N assignment and rebuild"); (2) lane order (lane0↔lane1); (3) rate
+/PLL semantics of the shared table on IMX378 silicon; (4) dead XCLK (low —
+I2C works, which usually implies the input clock is alive).
+
+**cam_io_swap (e7d54f4):** instead of ~2.5 h blind rebuilds per hypothesis,
+a combinational mux between the KIT pad ports and CAM_IOD_TIP_TOP RX
+inputs, ctrl = mbx3[3:0] (pair0 P/N, pair1 P/N, clock P/N, lane order;
+reset 0 = PDC assignment → no behavior change until written). Counter
+slave gains `cam_io_ctrl_o`; Tcl wiring mirrors the cam_link pattern
+(FIC_0_PERIPHERALS → KIT → IMX477_IF_TOP). No driver/DT change — mbx3 is
+already sysfs RW. **Semantics change: mbx3 is CAM_IO_CTRL on M1 debug
+fabrics** (mbx2/mbx4 stay scratch; board test script now writes 0x0 to
+mbx3). Sims: cam_io_swap 16/16 ctrl combinations PASS (found + fixed a
+lane-swap bit-reversal bug in review: `{rxd[0], rxd[1]}`, not
+`{rxd[1], rxd[0]}`); counter_axi_slave ALL PASS (Test 10: ctrl tracks +
+clears).
+
+**v3 building** (launched 01:38:50, tmux m1build5, /tmp/m1_b5.log; project
+archived first — stale-project trap). Next on BUILD-OK (~03:50): flash →
+regression + init → `m1_polarity_sweep.sh` (mbx3 = 0..15, ~5 s each,
+report mbx0 + frame delta per combo) → winning ctrl → M1 verdict. If no
+combo trains: suspects (3)/(4) — IMX378-specific table research or XCLK
+investigation.
