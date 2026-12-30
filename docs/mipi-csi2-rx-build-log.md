@@ -948,3 +948,17 @@ regression + init → `m1_polarity_sweep.sh` (mbx3 = 0..15, ~5 s each,
 report mbx0 + frame delta per combo) → winning ctrl → M1 verdict. If no
 combo trains: suspects (3)/(4) — IMX378-specific table research or XCLK
 investigation.
+**v3 fail 1 + restart (01:39-01:52).** First v3 run died in generation:
+`sd_instantiate_hdl_core {cam_io_swap}` failed (IF_TOP line 130). Libero
+had *read* cam_io_swap.v (both import passes logged) but **silently created
+no HDL core for it** — cores appeared for all five other HDL modules
+(APB_ARBITER, APB_PASS_THROUGH, counter_axi_slave, debug_slave,
+camera_status) with no error attached to the skip. Prime suspect: the
+lane-swap net initializers (`wire [1:0] rx_p_s = ctrl[3] ? {rxd_i[0],
+rxd_i[1]} : rxd_i;`) — iverilog accepts ternary+concat net initializers,
+Liberos core generator apparently does not. Fix: rewrote cam_io_swap.v in
+conservative style (plain declarations + assigns, trimmed comments;
+fd26194), sim re-verified 16/16 PASS, failed project archived
+(MPFS_DISCOVERY_v3_fail1), chain restarted 01:52 (fresh log).
+Lesson candidate: keep hand-written RTL in styles the Libero core
+generator has proven with (camera_status/counter_axi_slave style).
