@@ -1131,3 +1131,36 @@ mbx0-pack logic is unchanged. Sims: TB 10/10 + camera_status 6/6 (v5.1,
 5c11879). Lesson recorded in the fabric-programming skill. Rebuild launched
 (stale-project trap honored: v5 project archived as MPFS_DISCOVERY_v5_fail_gen,
 log preserved as /tmp/m1_b5.log.fail5).
+## 2026-12-30 — v5.1 diagnostic fabric: flash, verdict, and the sensor-side dead end (temperature probe)
+
+**Flash:** v5.1 fabric (`.job` 5,819,676 B, md5 `5692ded230d880679c88cb4240f4b751`) staged Xeon → Thinkpad, `flash_board.sh` → **PROGRAM PASSED**. Board rebooted; SSH back.
+
+**Regression:** counter incrementing (38→40); mbx3 round-trip `0x12345678` ✓. (Board-script bug fixed en route: sysfs returns hex, so the comparison is now numeric — `[ "$((m3))" -eq 305419896 ]`.)
+
+**Init:** IMX378 detected (chip ID `0x0378`), 410 writes + stream-on, rc=0; `0x0100=1` sticks.
+
+**Verdict matrix (`m1_board_test_v3.sh`):**
+- `mbx0 = 0x00000000` → link=0 and **all six diagnostic bits 0**: rxclk=0, pll_lock=0, clk_train_err=0, clk_train_done=0, l0_train_done=0, l1_train_done=0.
+- `mbx1 = 0` (no frames).
+- **`mbx2 = 0` → frozen: RX_CLK_G never toggled. The clock lane is dead.**
+
+**Interpretation:** the v5.1 instrumentation did its job — the "mbx0=0" ambiguity from v2 is resolved: this is *not* "training incomplete", it is **no clock recovery at all**. Pixel PLL unlocked (consequence), training held in reset (`TRAINING_RESETN = TRNG_RST_N ∧ PLL_LOCK`, chain verified in Tcl), data-lane training never ran. One coherent story: **the IOD receives zero HS activity on the clock pair.**
+
+**Fabric-side eliminations (all verified, no rebuild):**
+- Reset chain: `CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK` drives ARST_N, TRNG_RST_N and the FIC ARESETN (`MPFS_DISCOVERY_KIT.tcl:243`) — the IOD is not held in reset; MSS reset is high after boot.
+- IOD config (`PF_IOD_GENERIC_RX_C0.tcl`): `RX_CLK_DIFFERENTIAL:true`, `RX_CLK_SOURCE:HS_IO_CLK`, `RX_MIPI_MODE:true`, `RX_ENABLED:true`, `DATA_RATE:450`, `IO_NUMBER:2`, `RX_DATA_DIFFERENTIAL:true` — a faithful 2-lane adaptation of the kit configuration.
+- Init sequence: faithful to the rpi imx477 driver. The driver's `get_mode_table()` switches on **format code** (12-bit vs 10-bit), not chip ID — IMX378 and IMX477 share the mode tables; chip ID only adds the 3 extra regs (`0x3e35=01`, `0x4421=08`, `0x3ff9=00`). Our init = common (308) + extra (3) + mode_2028x1080 (97) + DPC (`0x0b05/0x0b06`) + `0x0100=1`; trigger regs correctly skipped (trigger_mode=0); this driver version has no DPHY_CTRL writes.
+
+**Sensor-side probe — built-in temperature sensor (decisive):** the IMX378/IMX477 has a built-in die temperature sensor at register **0x013a** (int8; libcamera's `cam_helper_imx477.cpp` reads it live during streaming; community-confirmed that a direct I²C read returns the same value the IPA sees, e.g. `0x34` = 52 °C). `0x013a` is *not* in our init tables, so reading `0x00` means "never updated".
+- Read: chip ID `0x0378` ✓, mode `0x01` ✓, **temperature `0x013a` = `0x00`**.
+- A capturing sensor at room temperature reads ≈ `0x14`–`0x1E` (20–30 °C). **`0x00` = the pixel/ADC domain never ran = VTCK dead = the sensor's internal clocks are not running.** This eliminates every "sensor is fine, fabric is wrong" theory — wiring, polarity and IOD config are moot if the sensor is not running internally.
+
+**Root-cause analysis — INCK:** per the IMX378 datasheet, both PLLs (VTCK for pixel processing, OPCK for MIPI) derive from **INCK, an external input clock of 6–27 MHz** (OPCK VCO 1200–2100 MHz; phase-comparator input 6–12 MHz). The startup sequence requires VANA → CCI → **INCK** → Streaming. The J11 pinout (build spec §2.2, kit UG Table 7-5) has **no clock pin** — only GND×4, three diff pairs, CAM_EN (Y14), CAM_GPIO (Y17, spare), I2C (T21/T20) and 3.3 V (pin 15). Third-party IMX378 designs (Khadas, NXP i.MX8MP) all have the **host supply xvclk (24 MHz)**; Raspberry Pi–brand camera modules are self-clocked from an on-board oscillator (the RPi CSI connector carries no clock). **If the bench module expects a host-supplied INCK, J11 physically cannot provide it** — the sensor powers up, CCI works, but the PLLs never run: exactly the observed symptom set (I²C alive, temperature `0x00`, no MIPI output).
+
+**Module identity — the open question (user knowledge):** the bench camera is IMX378 silicon (not the RPi HQ IMX477). Candidates:
+- **(a)** a self-clocked RPi-compatible module (Arducam IMX378 — V2-like form factor, 22-pin TOP-contact connector + adapter, `dtoverlay=imx378`, libcamera-supported; or an RPi HQ IMX477) → it should self-clock → then the suspects are cable seating/orientation (Arducam's own docs call contact misalignment "the most common cause of connection issues"; top- vs bottom-contact) or a faulty module.
+- **(b)** a bare/industrial IMX378 board expecting a host INCK → **hardware-incompatible with J11** (no clock pin exists) → the fix is a camera swap; the original target, an RPi HQ (IMX477), is self-clocked and would work.
+
+**Deferred note — data type:** `mode_2028x1080` lives in the driver's `supported_modes_12bit` list → the sensor outputs **RAW12** in this mode, while our decoder is configured for **RAW8**. This does not affect the clock lane or link training (data-type-independent), but after the clock issue is fixed the decoder must accept RAW12 — or an 8-bit mode table must be sourced (the IMX378 datasheet lists RAW12/10/8 + COMP8 output support; the rpi driver has no 8-bit mode list).
+
+**Status:** M1 remains blocked — not on the fabric side (reset chain, IOD config and the observation path are all verified healthy) but on **the sensor producing nothing internally**. Blocked on module identity; no fabric change is justified until that is resolved.
