@@ -1245,4 +1245,93 @@ INCK):
   module. Physical: reseat the ribbon (verify orientation), check the
   label/brand and whether a crystal is present, or swap in a known-good camera
   (fastest discriminator). The decoder widening (`G_DATAWIDTH_MAX:16` for
-  RAW12) stays queued for when a link is alive.
+  RAW12) stays queued for when a link is alive.---
+
+## OV5647 swap: link alive through the damaged cable — full MIPI training; M2 target corrected to RAW10; DDR carve-out resolved (Dec 30, 2026)
+
+**Bench change (user):** RPi Camera Module V1.3 (OmniVision OV5647, SCCB 0x36) replaced the
+IMX378/IMX477 module on J11. The visibly damaged 15-15 FPC was deliberately kept in place as
+the controlled variable.
+
+**SCCB:** chip ID read `0x5647` first try (`w2@0x36 0x300A` -> `0x56`, `0x300B` -> `0x47`).
+The control side was never the problem.
+
+**Init:** generated from mainline `drivers/media/i2c/ov5647.c` — `scripts/gen_ov5647_init.py`
+parses the driver's register tables verbatim (oe_enable 3 + common 51 + 5MP mode 33 = 90
+writes, plus VC0 RMW at 0x4814 — board read `0x2a`, already VC0 — and the standby check;
+script reports `DONE: 93 plain writes + VC/standby ops`). FULL 2592x1944 RAW10 mode:
+hts 2844, vts 0x7b0 (1968), pixel_rate 87.5 MHz, link freq 218.75 MHz -> **437.5 Mbps/lane**
+— 2.8% from the fabric's DATA_RATE:450 tuning, so a frozen mbx2 could only mean cable and a
+climbing one could only mean cable-works. Stream ordering per the driver: oe_enable ->
+stream_stop (LP-11) -> common -> mode -> 0x4800=0x24 -> standby on -> VC0 -> 0x4800=0x04
+(continuous HS clock) -> 0x4202=0x00 -> 0x300d=0x00.
+
+**Mailbox verdict (v5.1 fabric, unchanged):**
+
+| Signal | IMX378 module (v5.1) | OV5647 (this test) |
+|---|---|---|
+| mbx0 | 0x00000000 | 0x00000077 |
+| mbx1 frames | 0 | 1323 -> 1340 -> 1356 (+16/s) |
+| mbx2 rxclk | 0 frozen | climbing ~600k edges/sample |
+
+mbx0 bit order verified against the `counter_axi_slave.v` header comment: bit0 sticky link=1,
+bit1 rxclk level=1, bit2 pll_lock=1, bit3 clk_train_err=**0** (clear), bit4 clk_train_done=1,
+bit5 l1_train_done=1, bit6 l0_train_done=1. The 0x75/0x77 alternation differs only in bit1
+(rxclk level sampled at two phases) — independent proof the clock toggles. **Full MIPI
+training on both data lanes at 437.5 Mbps/lane.**
+
+**Verdict: PASS.** The damaged ribbon carries clock + both data lanes; the old IMX378 module's
+dead clock lane was a module defect. Cable / fabric / IOD 450 tuning / mailbox observer all
+exonerated. ~16 fps measured matches the FULL-mode design rate: 87.5 Mpx/s / (2844 x 1968)
+= 15.63 fps. mbx2 stays non-monotonic across reads (toggle-CDC aliasing at this rate) —
+presence-only signal; mbx1 is the clean rate signal. Still streaming at a later check with no
+re-init (mbx1 0x9525 -> 0x9536, +17/s).
+
+**Notable:** FRAME_END pulses at exactly the mode's frame rate while the decoder's AXI4-Lite
+is tied to GND — the decoder self-frames from the MIPI stream headers. CSR 0x20 (frame
+resolution) is therefore probably not on the critical path for capture; verify word-count
+behavior in M2 rather than assuming a CSR write is required.
+
+**Sampling requirement (road-watch use case):** 70 mph = 102.7 ft/s; the "a frame every
+7.5 ft" rule => **13.7 fps required** (not 42 — an earlier 0.24 s figure was 24.6 ft = 7.5
+*m*, a ft/m slip). FULL 5MP at 15.6 fps => frame every 6.6 ft => **~4.6 frames in the 30-ft
+window** vs 2 required — met with ~30% margin; spacing only reaches 7.5 ft above ~80 mph.
+**Stay on FULL 5MP** for ID detail at 50 ft (~51 px/ft). The 1080p mode (hts 2416, vts 0x450,
+same pixel_rate + link rate) would give ~32.8 fps with no fabric retune, if ever needed.
+
+**Decoder M2 target corrected:** OV5647 emits RAW10 => `G_DATAWIDTH_MAX:10` (per the
+data-width addendum: RAW10 -> 10; the earlier "RAW12 -> 16" applied to the IMX mode lists,
+now moot — that module is parked). Full 6.0.0 parameter census confirmed: G_FORMAT,
+G_NUM_LANES, G_MAX_LANES, G_NUM_OF_PIXELS, G_DATAWIDTH_MAX, G_FIFO_SIZE, G_TD_LANES,
+G_INPUT_DATA_INVERT, G_DYNAMIC_LANES_EN — **no hardword for resolution or data type**.
+Frame resolution (CSR 0x20) and data type (0x5c) live only behind AXI4-Lite, currently tied
+to GND. M2 bring-up checks: `DATA_TYPE_O` should read 0x2B (RAW10) and `WORD_COUNT_O` should
+be 3240 bytes/line (2592 px x 10 bpp / 8) — both are decoder output ports, currently marked
+unused, and both can ride the existing mailbox path as diagnostics.
+
+**§6.2 DDR target — resolved (board /proc/iomem + DT, Dec 30):**
+- Kernel System RAM, 32-bit reachable: 0x80000000-0x83ffffff (64 MB, kernel + reserves) and
+  **0x8a000000-0x91ffffff (128 MB, mostly free — only 20 KB reserved at 0x8bff7000)**.
+- The three udmabuf regions are NOT System RAM: buffer@88000000 sits in an unlisted gap;
+  c4000000-c9ffffff is bare "Reserved". The spec's warning is confirmed — avoid them.
+- High region 0x1022000000-0x103fbfffff is 40-bit — unreachable from 32-bit fabric masters.
+- **Chosen capture carve-out: 0x90000000, 16 MB** (frame = 6.0 MB, double-buffer + slack),
+  to be added as a reserved-memory node in meta-tkemp DT so the kernel never allocates it.
+- Fabric->DDR is architecturally confirmed (MSS TRM §3.11.9.2 "Accessing DDR Memory from
+  Fabric"; FIC table: FIC0/FIC1 each carry a fabric-master -> MSS-slave half, FIC2 is
+  fabric-master -> non-cached DDR only) and **already wired in this design**: kit top
+  `FIC_0_PERIPHERALS_0:AXI4mmaster0 -> MSS_WRAPPER_0:FIC_0_AXI4_INITIATOR`, with the
+  reference DMA (DMA_CONTROLLER + DMA_INITIATOR interconnect) riding it. The capture core
+  becomes one more master on that interconnect. MSS_WRAPPER also exposes FIC1/FIC2 ports
+  (unused) as fallback paths.
+- Cache note: 0x90000000 is in the cached 32-bit DDR range; CPU reads of captured frames
+  need cache invalidation or a non-cached mapping (M2 software detail).
+
+**Artifacts:** `scripts/ov5647_init.py` (generated, 229 lines) + `scripts/gen_ov5647_init.py`
+(auditable parser). Board copy: /root/ov5647_init.py.
+
+**Next (M2):** (1) decoder reconfig `G_DATAWIDTH_MAX:10` + pixel-validity taps
+(DATA_TYPE_O / WORD_COUNT_O -> spare mbx0 bits, no new registers or driver changes) as a
+diagnostic build; (2) then the stream->DDR capture core per §6.1 —
+`hdl/AXI4_STREAM_DATA_GENERATOR/` is available as TB stimulus, and `counter_axi_slave_burst_tb.v`
+shows the burst-capable slave pattern the capture path should mirror.
