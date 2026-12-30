@@ -35,6 +35,9 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WLAST} 
 sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WVALID} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {DMA_CONTROLLER_IRQ} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {COUNTER_IRQ} -port_direction {OUT}
+# Camera-status inputs from IMX477_IF_TOP (M1 mailbox observation path)
+sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_LINK} -port_direction {IN}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_FRAME_TOGGLE} -port_direction {IN}
 
 
 # Create top level Bus Ports
@@ -233,6 +236,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "D
 sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"COUNTER_AXI_SLAVE:IRQ" "COUNTER_IRQ" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_LINK" "COUNTER_AXI_SLAVE:cam_link_i" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_FRAME_TOGGLE" "COUNTER_AXI_SLAVE:cam_frame_toggle_i" }
 
 
 # Add bus interface net connections

@@ -19,6 +19,14 @@
 //               ever seen" (sticky). Blinking = frames flowing through the
 //               decoder. Dark = decoder never saw a frame end.
 //
+// Mailbox observation (M1, 2026-12-29): the operator cannot see the LEDs, so
+// cam_link and frame_toggle expose the same state to the counter slave's
+// hardware-driven MBX0/MBX1 (read via the existing sysfs mailbox attributes):
+//   cam_link     — sticky training-done (fan-out of led_link).
+//   frame_toggle — toggles once per FRAME_END; the counter slave 2FF-syncs it
+//                  and edge-detects in the FABCLK domain to count frames
+//                  (toggle CDC: robust at any frame rate, no missed pulses).
+//
 // BLINK_BITS: heartbeat rate = f_clk / 2^BLINK_BITS (MSB of a free-running
 // counter, 50% duty). Default 27 @ ~112.5 MHz => ~1.2 Hz. The testbench
 // overrides to 8 for observability.
@@ -32,7 +40,9 @@ module camera_status #(
     input  wire frame_end,      // decoder FRAME_END_O pulse (this domain)
     output wire cam_en,         // J11-11 (Y14), hard-tied high
     output wire led_link,       // LED3 (U20)
-    output wire led_frame       // LED4 (U21)
+    output wire led_frame,      // LED4 (U21)
+    output wire cam_link,       // mailbox obs: sticky link (fan-out of led_link)
+    output wire frame_toggle    // mailbox obs: toggles per FRAME_END (pixel domain)
 );
 
     // ------------------------------------------------------------------
@@ -60,6 +70,17 @@ module camera_status #(
     end
 
     assign led_link = link_up;
+    assign cam_link = link_up;    // mailbox observation fan-out (same sticky state)
+
+    // frame_toggle: one toggle per FRAME_END pulse (pixel domain) — CDC source
+    // for the counter slave's frame counter (toggle encoding is robust at any
+    // frame rate: every pulse produces exactly one destination-domain edge).
+    reg frame_toggle_r;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)         frame_toggle_r <= 1'b0;
+        else if (frame_end) frame_toggle_r <= ~frame_toggle_r;
+    end
+    assign frame_toggle = frame_toggle_r;
 
     // ------------------------------------------------------------------
     // led_frame: sticky frame_seen + free-running blink counter.

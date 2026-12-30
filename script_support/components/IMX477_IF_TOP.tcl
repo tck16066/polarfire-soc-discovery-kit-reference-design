@@ -12,7 +12,9 @@
 #   - no AXI4-Lite bus interface port: M1 observes via hard ports only; the
 #     decoder CSR block is tied off (revisit for M2 capture via the FIC0 map)
 #   - camera_status HDL core drives cam_en (Y14 hard-tie), LED3 (sticky link)
-#     and LED4 (~1 Hz frame heartbeat)
+#     and LED4 (~1 Hz frame heartbeat), plus cam_link/frame_toggle for the
+#     counter slave's hardware-driven MBX0/MBX1 (mailbox observation — the
+#     operator cannot see the LEDs; state is read via sysfs mbx attributes)
 #   - RESET_CAM_DEC/RESET_CAM_PIX tie INIT_DONE/FPGA_POR_N to VCC (the kit fed
 #     a top-level INIT_DONE port; ours is gated by EXT_RST_N <- DFN1_2_Q and
 #     PLL_LOCK <- DFN1_1_Q, which is strictly later than fabric init anyway)
@@ -33,6 +35,8 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {MIPI_RX_CLK_P} -port_direc
 sd_create_scalar_port -sd_name ${sd_name} -port_name {cam_en} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {led_link} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {led_frame} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {cam_link} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {frame_toggle} -port_direction {OUT}
 
 # Create top level Bus Ports
 sd_create_bus_port -sd_name ${sd_name} -port_name {MIPI_RXD_N} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
@@ -134,6 +138,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_en" "cam_en" 
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:frame_end" "mipi_ip_0:FRAME_END_O" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_frame" "led_frame" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_link" "led_link" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_link" "cam_link" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:frame_toggle" "frame_toggle" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "CAM_IOD_0:RX_CLK_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_P" "CAM_IOD_0:RX_CLK_P" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_DEC:CLK" "DFN1_2:CLK" "PF_CCC_C1_0:REF_CLK_0" "CAM_IOD_0:RX_CLK_G" "mipi_ip_0:CAM_CLOCK_I" }

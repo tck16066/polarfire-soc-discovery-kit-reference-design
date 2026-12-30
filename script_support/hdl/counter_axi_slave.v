@@ -8,7 +8,12 @@
 //
 // Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
 //            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
-//            0x10-0x20 MBX0..MBX4 (RW, general-purpose debug mailboxes; byte-strobed writes)
+//            0x10 MBX0 = CAM_LINK (RO hardware status: bit0 = sticky training-done)
+//            0x14 MBX1 = CAM_FRAMES (RO hardware status: FRAME_END count via toggle CDC)
+//            0x18-0x20 MBX2..MBX4 (RW scratch, general-purpose debug mailboxes)
+//            Writes to MBX0/MBX1 return OKAY but are ignored (hardware-owned).
+//            Camera-status inputs cam_link_i / cam_frame_toggle_i come from
+//            camera_status (pixel-clock domain); synced/edge-detected here.
 //
 // Protocol: accept any ARLEN/AWLEN, honour each beat's address, RLAST/BVALID on
 // the final beat. Unmapped single-beat reads -> SLVERR; burst filler -> OKAY/0.
@@ -68,7 +73,11 @@ module counter_axi_slave (
     output wire        RLAST,
     output wire        RVALID,
     input  wire        RREADY,
-    output wire [0:0]  RUSER
+    output wire [0:0]  RUSER,
+
+    // Camera-status inputs (M1 observation; pixel-clock domain signals):
+    input  wire        cam_link_i,          // sticky training-done (2FF'd upstream)
+    input  wire        cam_frame_toggle_i   // toggles once per decoder FRAME_END
 );
 
     localparam [7:0] REG_COUNTER    = 8'h00;
@@ -97,7 +106,29 @@ module counter_axi_slave (
     reg [31:0] counter;
     reg [31:0] heartbeat;
     reg [31:0] base;
-    reg [31:0] mbx0, mbx1, mbx2, mbx3, mbx4; // debug mailboxes (RW scratch, reset+written in write path)
+    reg [31:0] mbx2, mbx3, mbx4; // debug mailboxes (RW scratch; MBX0/1 are hardware status now)
+
+    // ---------------- camera-status observation (hardware-driven MBX0/MBX1) ----
+    // cam_link_i: quasi-static level from the pixel domain -> 2FF sync.
+    // cam_frame_toggle_i: one toggle per FRAME_END -> 2FF sync + XOR edge detect.
+    // Toggle CDC: each source toggle yields exactly one ACLK-wide count pulse
+    // (frame toggles are ~50 Hz vs 125 MHz ACLK — no pulse can be missed).
+    reg cam_link_meta, cam_link_sync;
+    reg ft_meta, ft_sync;
+    reg [31:0] frame_count;
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            cam_link_meta <= 1'b0; cam_link_sync <= 1'b0;
+            ft_meta <= 1'b0;       ft_sync <= 1'b0;
+            frame_count <= 32'd0;
+        end else begin
+            cam_link_meta <= cam_link_i;
+            cam_link_sync <= cam_link_meta;
+            ft_meta <= cam_frame_toggle_i;
+            ft_sync <= ft_meta;
+            if (ft_meta ^ ft_sync) frame_count <= frame_count + 1'b1;
+        end
+    end
     reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
@@ -155,8 +186,8 @@ module counter_axi_slave (
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
                     REG_IRQ_STATUS: begin r_data <= {31'd0, irq_pending}; r_resp <= RESP_OKAY; end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
-                    REG_MBX0:      begin r_data <= mbx0; r_resp <= RESP_OKAY;   end
-                    REG_MBX1:      begin r_data <= mbx1; r_resp <= RESP_OKAY;   end
+                    REG_MBX0:      begin r_data <= {31'd0, cam_link_sync}; r_resp <= RESP_OKAY; end
+                    REG_MBX1:      begin r_data <= frame_count;            r_resp <= RESP_OKAY; end
                     REG_MBX2:      begin r_data <= mbx2; r_resp <= RESP_OKAY;   end
                     REG_MBX3:      begin r_data <= mbx3; r_resp <= RESP_OKAY;   end
                     REG_MBX4:      begin r_data <= mbx4; r_resp <= RESP_OKAY;   end
@@ -199,7 +230,7 @@ module counter_axi_slave (
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             wr_busy <= 1'b0; w_addr <= 32'd0; wid_latch <= 8'd0; base <= 32'd0;
-            mbx0 <= 32'd0; mbx1 <= 32'd0; mbx2 <= 32'd0; mbx3 <= 32'd0; mbx4 <= 32'd0;
+            mbx2 <= 32'd0; mbx3 <= 32'd0; mbx4 <= 32'd0;   // MBX0/1 hardware-owned
             w_start_ok <= 1'b1;
             b_valid <= 1'b0; b_resp <= RESP_OKAY; bid_r <= 8'd0; buser_r <= 1'b0;
         end else begin
@@ -228,18 +259,8 @@ module counter_axi_slave (
                     if (WSTRB[2]) base[23:16] <= WDATA[23:16];
                     if (WSTRB[3]) base[31:24] <= WDATA[31:24];
                 end
-                if (w_addr[7:0] == REG_MBX0) begin
-                    if (WSTRB[0]) mbx0[7:0]   <= WDATA[7:0];
-                    if (WSTRB[1]) mbx0[15:8]  <= WDATA[15:8];
-                    if (WSTRB[2]) mbx0[23:16] <= WDATA[23:16];
-                    if (WSTRB[3]) mbx0[31:24] <= WDATA[31:24];
-                end
-                if (w_addr[7:0] == REG_MBX1) begin
-                    if (WSTRB[0]) mbx1[7:0]   <= WDATA[7:0];
-                    if (WSTRB[1]) mbx1[15:8]  <= WDATA[15:8];
-                    if (WSTRB[2]) mbx1[23:16] <= WDATA[23:16];
-                    if (WSTRB[3]) mbx1[31:24] <= WDATA[31:24];
-                end
+                // MBX0/MBX1 writes are accepted (OKAY) but ignored: those
+                // offsets are hardware-driven camera status now.
                 if (w_addr[7:0] == REG_MBX2) begin
                     if (WSTRB[0]) mbx2[7:0]   <= WDATA[7:0];
                     if (WSTRB[1]) mbx2[15:8]  <= WDATA[15:8];

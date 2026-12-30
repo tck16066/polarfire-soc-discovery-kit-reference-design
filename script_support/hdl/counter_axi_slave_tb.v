@@ -1,7 +1,8 @@
 // counter_axi_slave_tb.v
 // Testbench for counter_axi_slave.v (full AXI4)
 // Verifies: reset behavior, counter increment, AXI read/write transactions,
-//           ID echo, RLAST, byte strobes, debug mailboxes (RW scratch).
+//           ID echo, RLAST, byte strobes, hardware camera-status mailboxes
+//           (MBX0 link / MBX1 frame count) + MBX2..4 RW scratch.
 
 `timescale 1ns/1ps
 
@@ -12,6 +13,10 @@ module counter_axi_slave_tb;
     // =========================================================================
     reg ACLK = 0;
     reg ARESETn = 0;
+
+    // Camera-status inputs (M1 observation path)
+    reg cam_link_i = 0;
+    reg cam_frame_toggle_i = 0;
 
     // 125 MHz clock = 8 ns period
     always #4 ACLK = ~ACLK;
@@ -98,7 +103,8 @@ module counter_axi_slave_tb;
         .ARUSER(ARUSER),
         // R
         .RID(RID), .RDATA(RDATA), .RRESP(RRESP), .RLAST(RLAST),
-        .RVALID(RVALID), .RREADY(RREADY), .RUSER(RUSER)
+        .RVALID(RVALID), .RREADY(RREADY), .RUSER(RUSER),
+        .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i)
     );
 
     // =========================================================================
@@ -392,38 +398,64 @@ module counter_axi_slave_tb;
         $display("");
 
         // ---------------------------------------------------------------------
-        // Test 8: Debug mailboxes MBX0..MBX4 (0x10-0x20, RW scratch)
+        // Test 8: Mailboxes — MBX0/MBX1 hardware camera status, MBX2..4 scratch
         // ---------------------------------------------------------------------
-        $display("Test 8: Mailboxes (reset value, write/readback)");
-        // MBX3 untouched -> reads 0 after reset, OKAY
-        axi_read(8'h00, 32'h1C, read_data, read_resp, read_id, read_last);
-        if (read_resp !== 2'b00 || read_data !== 32'd0) begin
-            $display("  FAIL: MBX3 should read 0/OKAY after reset (resp %b data 0x%08h)", read_resp, read_data);
-            errors = errors + 1;
-        end else begin
-            $display("  PASS: MBX3 = 0 after reset, response OKAY");
-        end
-        // Distinct patterns, full-word writes; MBX3 left untouched
-        axi_write(8'h00, 32'h10, 32'hDEADBEEF, 4'b1111, write_resp, write_id);
-        axi_write(8'h00, 32'h14, 32'h01020304, 4'b1111, write_resp, write_id);
-        axi_write(8'h00, 32'h18, 32'hCAFEBABE, 4'b1111, write_resp, write_id);
-        axi_write(8'h00, 32'h20, 32'hA5A55A5A, 4'b1111, write_resp, write_id);
-        if (write_resp !== 2'b00) begin
-            $display("  FAIL: Mailbox write response should be OKAY (00), got %b", write_resp);
-            errors = errors + 1;
-        end else begin
-            $display("  PASS: Mailbox writes returned OKAY");
-        end
+        $display("Test 8: Mailboxes (camera status + scratch)");
+        // MBX0/MBX1 after reset: no link, no frames -> 0/0, OKAY
         axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'hDEADBEEF) begin
-            $display("  FAIL: MBX0 should be 0xDEADBEEF, got 0x%08h", read_data);
+        if (read_resp !== 2'b00 || read_data !== 32'd0) begin
+            $display("  FAIL: MBX0 (CAM_LINK) should read 0/OKAY after reset (resp %b data 0x%08h)", read_resp, read_data);
             errors = errors + 1;
         end
         axi_read(8'h00, 32'h14, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'h01020304) begin
-            $display("  FAIL: MBX1 should be 0x01020304, got 0x%08h", read_data);
+        if (read_resp !== 2'b00 || read_data !== 32'd0) begin
+            $display("  FAIL: MBX1 (CAM_FRAMES) should read 0/OKAY after reset (resp %b data 0x%08h)", read_resp, read_data);
             errors = errors + 1;
         end
+        // Drive cam_link_i -> MBX0 bit0 sets after the 2FF sync
+        cam_link_i = 1;
+        repeat (5) @(posedge ACLK);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'h1) begin
+            $display("  FAIL: MBX0 should read 1 after cam_link_i=1, got 0x%08h", read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX0 tracks cam_link_i (sticky)");
+        end
+        // Three frame toggles -> MBX1 counts 1, 2, 3
+        begin : t8_frames
+            integer k;
+            for (k = 1; k <= 3; k = k + 1) begin
+                cam_frame_toggle_i = ~cam_frame_toggle_i;
+                repeat (5) @(posedge ACLK);
+                axi_read(8'h00, 32'h14, read_data, read_resp, read_id, read_last);
+                if (read_data !== k) begin
+                    $display("  FAIL: MBX1 should read %0d after %0d toggles, got 0x%08h", k, k, read_data);
+                    errors = errors + 1;
+                end
+            end
+            $display("  PASS: MBX1 counts frame toggles (3/3)");
+        end
+        // Writes to MBX0/MBX1: OKAY but ignored (hardware-owned)
+        axi_write(8'h00, 32'h10, 32'hDEADBEEF, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h14, 32'h01020304, 4'b1111, write_resp, write_id);
+        if (write_resp !== 2'b00) begin
+            $display("  FAIL: MBX0/1 writes should return OKAY, got %b", write_resp);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'h1) begin
+            $display("  FAIL: MBX0 write should be ignored (still 0x1), got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        axi_read(8'h00, 32'h14, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'd3) begin
+            $display("  FAIL: MBX1 write should be ignored (still 0x3), got 0x%08h", read_data);
+            errors = errors + 1;
+        end
+        // MBX2..4 remain RW scratch
+        axi_write(8'h00, 32'h18, 32'hCAFEBABE, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h20, 32'hA5A55A5A, 4'b1111, write_resp, write_id);
         axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
         if (read_data !== 32'hCAFEBABE) begin
             $display("  FAIL: MBX2 should be 0xCAFEBABE, got 0x%08h", read_data);
@@ -439,20 +471,21 @@ module counter_axi_slave_tb;
             $display("  FAIL: MBX4 should be 0xA5A55A5A, got 0x%08h", read_data);
             errors = errors + 1;
         end
+        if (errors == 0) $display("  PASS: MBX2..4 scratch write/readback OK");
         $display("");
 
         // ---------------------------------------------------------------------
-        // Test 9: Byte strobe on a mailbox (MBX0 partial write)
+        // Test 9: Byte strobe on a scratch mailbox (MBX2 partial write)
         // ---------------------------------------------------------------------
-        $display("Test 9: Mailbox byte strobe (partial write to MBX0)");
-        // MBX0 = 0xDEADBEEF; write 0x11223344 with WSTRB=0011 -> only bytes 0-1 update
-        axi_write(8'h00, 32'h10, 32'h11223344, 4'b0011, write_resp, write_id);
-        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'hDEAD3344) begin
-            $display("  FAIL: Partial write should give 0xDEAD3344, got 0x%08h", read_data);
+        $display("Test 9: Mailbox byte strobe (partial write to MBX2)");
+        // MBX2 = 0xCAFEBABE; write 0x11223344 with WSTRB=0011 -> only bytes 0-1 update
+        axi_write(8'h00, 32'h18, 32'h11223344, 4'b0011, write_resp, write_id);
+        axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
+        if (read_data !== 32'hCAFE3344) begin
+            $display("  FAIL: Partial write should give 0xCAFE3344, got 0x%08h", read_data);
             errors = errors + 1;
         end else begin
-            $display("  PASS: Mailbox byte strobe honored (0xDEAD3344)");
+            $display("  PASS: Mailbox byte strobe honored (0xCAFE3344)");
         end
         $display("");
 
