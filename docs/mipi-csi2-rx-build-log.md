@@ -975,4 +975,44 @@ plain IO core, no BIF) + `source components/CAM_IO_SWAP.tcl` after
 CAMERA_STATUS in the recursive script. The fd26194 style rewrite is kept
 (equivalent, sim-verified 16/16). Lesson: a new HDL module needs THREE
 registrations — hdl_source.tcl import, components/<NAME>.tcl with
-create_hdl_core, and the recursive-script source line.
+create_hdl_core, and the recursive-script source line.### M1 v3 fail 3 + v4: the PAD rule, mux reverted, P/N swap per playbook (Dec 30, 01:53-02:05)
+
+**v3 fail 3 (01:53).** With the core registered (fb67656), generation
+advanced past core creation ("Core has been created successfully from
+'cam_io_swap' HDL module" - the registration fix worked) but SmartDesign
+then rejected the mux placement:
+
+> Error: Non PAD pin 'CAM_IO_SWAP:clk_n_i' is not allowed to connect to
+> top level PAD port. (IF_TOP line 149)
+
+**The rule is structural, not a placement detail.** A top-level PAD port
+can only terminate at IO-type pins - the IOD core's RXD/RX_CLK pins
+qualify (that is why v1/v2 wired straight through). A plain HDL core's
+pins are fabric pins and can never receive a pad port. Moving the mux
+inside CAM_IOD_TIP_TOP does not help: its RXD/RX_CLK ports are themselves
+`port_is_pad {1}`, so the same rejection applies one level down. There is
+no legal fabric location between the J11 pads and the IOD.
+
+**Decision: revert the mux, follow the playbook.** `git revert` of
+e7d54f4/fd26194/fb67656 (c48ea39); `git diff e7d54f4~1..HEAD --
+script_support/` verified empty - tree is byte-identical to the proven v2
+state. mbx3 reverts to plain scratch (board test script's mbx3=0 write is
+harmless either way). Then swapped **every P/N assignment** in
+MPFS_DISCOVERY_MIPI_CAM.pdc as v4: RXD[0] C11<->B11 (RXD_N[0]), RXD[1]
+B10<->A10 (RXD_N[1]), CLK_P A12<->B12 (CLK_N). Lane order deliberately
+NOT swapped - one hypothesis per rebuild; if v4 fails, the next rebuild is
+the lane-order swap.
+
+**Noted for M2:** the decoder's AXI4-Lite is tied to GND, so Control
+Register (0x04) Enable can never be written. If v4 trains but FRAME_END
+still never fires (mbx1 frozen while mbx0=1), decoder enable is the prime
+suspect and the AXI must be brought out to a FIC slave - the 0x60030000
+DEBUG_SLAVE aperture is the natural home.
+
+**Build-log corrections:** the fail-1/fail-2 entries above blamed Verilog
+style for the silent core-skip; the real cause was the missing
+create_hdl_core registration (fail 2 entry). The style rewrite was kept
+until the revert; both lessons stand: (1) a new HDL module needs three
+registrations - hdl_source.tcl import, components/<NAME>.tcl with
+create_hdl_core, recursive-script source line; (2) pad-level wiring
+changes are PDC+rebuild territory - no fabric mux is legal there.
