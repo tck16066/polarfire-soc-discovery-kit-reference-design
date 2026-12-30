@@ -1163,4 +1163,37 @@ log preserved as /tmp/m1_b5.log.fail5).
 
 **Deferred note — data type:** `mode_2028x1080` lives in the driver's `supported_modes_12bit` list → the sensor outputs **RAW12** in this mode, while our decoder is configured for **RAW8**. This does not affect the clock lane or link training (data-type-independent), but after the clock issue is fixed the decoder must accept RAW12 — or an 8-bit mode table must be sourced (the IMX378 datasheet lists RAW12/10/8 + COMP8 output support; the rpi driver has no 8-bit mode list).
 
-**Status:** M1 remains blocked — not on the fabric side (reset chain, IOD config and the observation path are all verified healthy) but on **the sensor producing nothing internally**. Blocked on module identity; no fabric change is justified until that is resolved.
+**Status:** M1 remains blocked — not on the fabric side (reset chain, IOD config and the observation path are all verified healthy) but on **the sensor producing nothing internally**. Blocked on module identity; no fabric change is justified until that is resolved.---
+
+## Addendum: decoder data width — correcting the RAW12 deferred note (Dec 30, 2026)
+
+The verdict section deferred a format mismatch: the 2028×1080 mode emits RAW12
+(rpi driver `supported_modes_12bit`; Arducam lists it as RAW12) while the
+decoder was configured `G_DATAWIDTH_MAX:8`. The integration comment claiming
+"6.0.0 choices enumerate 6/7/8-bit support" was WRONG — it generalized the help
+text of the value `8` alone. The full `Choice_MAX_DataWidth` list, verified in
+the staged 6.0.0 core XML (`mipicsi2rxdecoderPF.xml`; XML default is 10):
+
+| G_DATAWIDTH_MAX | supports |
+|---|---|
+| 8  | 6, 7, 8 bits |
+| 10 | 6, 7, 8, 10 bits |
+| 16 | 6, 7, 8, 10, 12, 14, 16 bits |
+| 24 | 6, 7, 8, 10, 12, 14, 16, 20, 24 bits |
+| 32 | 6, 7, 8, 10, 12, 14, 16, 20, 24, 28 bits |
+
+There is no standalone `12` option. **RAW12 → `G_DATAWIDTH_MAX:16`; RAW10 →
+`10`.** The mismatch is therefore fixable with a one-parameter change — but the
+pixel bus width is `G_DATAWIDTH_MAX`-dependent (the XML binds `DATA_PXL0_O` and
+siblings as `left = G_DATAWIDTH_MAX - 1`, dependent resolve), so widening 8→16
+changes every downstream bus width: audit `CAM_IOD_TIP_TOP` / `IMX477_IF_TOP` /
+kit wiring before the rebuild (same propagation class as the v5 bus→scalar
+lesson).
+
+Status quo: no change now — the sensor clock is the blocker. When the link is
+alive, reconfigure the decoder to match the sensor's actual output format
+(RAW12 → 16 for the 2028×1080 mode) in the same rebuild. No 8-bit mode table
+exists in any staged source (rpi driver: 12-bit lists + a single 10-bit mode,
+1332×990; Radxa BSP: RAW10, 4-lane), so matching the decoder UP to the sensor
+is the only path — and it applies equally to an IMX477 swap (same driver, same
+RAW12 mode lists).
