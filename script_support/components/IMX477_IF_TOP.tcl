@@ -94,7 +94,7 @@ sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:CRC_ERROR_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:TRAINING_DONE_O}
 sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:MIPI_INTERRUPT_O}
 # AXI4-Lite tied off (M1: no CSR access; hard-port observation only).
-# Inputs to GND, outputs marked unused.
+# Inputs to GND; AXI outputs left unconnected (BIF pins cannot be marked unused).
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:AWVALID_I} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:AWADDR_I} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:WVALID_I} -value {GND}
@@ -103,14 +103,6 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:BREADY_I} 
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:ARVALID_I} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:ARADDR_I} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:RREADY_I} -value {GND}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:AWREADY_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:WREADY_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:BRESP_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:BVALID_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:ARREADY_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:RDATA_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:RRESP_O}
-sd_mark_pins_unused -sd_name ${sd_name} -pin_names {mipi_ip_0:RVALID_O}
 
 # Add PF_CCC_C1_0 instance (parallel clock PLL: RX_CLK_G ~74.25 -> ~148.5 MHz)
 sd_instantiate_component -sd_name ${sd_name} -component_name {PF_CCC_C1} -instance_name {PF_CCC_C1_0}
