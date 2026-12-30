@@ -1062,4 +1062,58 @@ per-lane TRAINING_DONE (new wrapper outputs), packed into mbx0 bits 1-6
 alongside the sticky link bit. One build then discriminates: clock lane dead
 vs PLL unlocked (rate mismatch) vs per-lane training failure vs all-alive
 (decoder/enable territory). Board stays on v2 fabric meanwhile (v4 never
-flashed — no .job produced).
+flashed — no .job produced).### M1 v5: diagnostic instrumentation — seeing the whole signal chain from the FABCLK domain (Dec 30, 02:30)
+
+**Why:** the v4 experiment proved P/N polarity is tool-locked (v2's mapping is
+the only legal one), so polarity is off the suspect list. But mbx0=0 is
+*ambiguous*: camera_status and the training-done capture flop (DFN1_2) live in
+domains fed by RX_CLK_G / PF_CCC_C1 — if the clock lane or the pixel PLL is
+dead, the observation path itself is dark and mbx0=0 means "observation dead",
+not "training incomplete". We were debugging blind. v5 adds FABCLK-domain
+observation of every stage between the connector and the decoder.
+
+**What is observed** (all fabric-side, downstream of the IOD — legal placement
+per the v3 PAD-rule lesson; nothing touches pads or IOD internals):
+
+| Source pin | cam_status bit | mbx0 bit | Meaning |
+|---|---|---|---|
+| `CAM_IOD_0:RX_CLK_G` | [0] | 1 | recovered clock lane level (2FF'd; edge-counted) |
+| `PF_CCC_C1_0:PLL_LOCK_0` | [1] | 2 | pixel PLL lock (rate-correctness proxy) |
+| `CAM_IOD_0:CLK_TRAIN_ERROR` | [2] | 3 | IOD clock-lane training error (was `mark_unused`) |
+| `CAM_IOD_0:CLK_TRAIN_DONE` | [3] | 4 | IOD clock-lane training done (was `mark_unused`) |
+| `CAM_IOD_0:L1_TRAIN_DONE` | [4] | 5 | lane-1 bit-alignment training (new wrapper output) |
+| `CAM_IOD_0:L0_TRAIN_DONE` | [5] | 6 | lane-0 bit-alignment training (new wrapper output) |
+| (sticky aggregate) | — | 0 | link (unchanged semantics) |
+
+- **MBX0** = `{25'd0, stat_sync[5:0], cam_link_sync}` — bit0 keeps the old
+  sticky-link meaning; bits[6:1] are the live diagnostic snapshot.
+- **MBX2** (was RW scratch) = **RO RX_CLK_G edge counter** (24-bit, 2FF-synced
+  rxclk, XOR edge-detected, full rate). Alive → wraps fast (reads differ);
+  dead → frozen. MBX3/MBX4 remain RW scratch.
+- Routing: wrapper gains `L0_TRAIN_DONE`/`L1_TRAIN_DONE` OUT ports (tapped
+  onto the existing AND2_1:A/B nets); IF_TOP gains a `cam_status[5:0]` OUT bus
+  (bits 0/1 join the existing RX_CLK_G and PLL_LOCK_0 nets; bits 2-5 new
+  nets); FIC gains `CAM_STATUS[5:0]` IN; KIT wires IF_TOP→FIC; counter slave
+  syncs and packs.
+
+**A sim-caught bug worth remembering:** the first cut prescaled the edge
+counter by 64 (`rxclk_div == 0` gating). The TB's exact 4-cycle toggle period
+phase-locked against the 64-cycle prescaler → deterministic aliasing → count
+stuck at 0 (Test 10 FAIL). Hardware's 56.25 vs 125 MHz would drift, but the
+prescaler bought nothing: full-rate counting discriminates alive/dead just as
+well (alive = fast wrap, dead = frozen) with no phase risk. Prescaler removed;
+Test 10 then passed (301 counts / 300 toggles), full TB 10/10, camera_status
+TB 6/6 regression.
+
+**Board verdict matrix** (`/root/m1_board_test_v3.sh`, staged): one readout
+discriminates five failure stages —
+1. mbx2 frozen → clock lane dead (sensor not emitting HS / XCLK / IOD path).
+2. mbx2 alive + pll_lock=0 → rate mismatch (sensor ≠ 450 Mbps/lane).
+3. pll_lock=1 + clk_train_done=0 → IOD clock-training stage failing.
+4. clk trained + l0/l1=0 → per-lane bit-alignment failing.
+5. link=1 + frames delta=0 → decoder/enable/data-type territory;
+   link=1 + frames>0 → **M1 complete, streaming**.
+
+Build: v5 (`f49888f`), stale-project trap honored (v4 project archived as
+`MPFS_DISCOVERY_v4_fail_pnr`, log preserved as `/tmp/m1_b5.log.fail4`).
+Board stays on v2 fabric until v5 flashes.
