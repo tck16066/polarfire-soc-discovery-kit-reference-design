@@ -104,8 +104,11 @@ module counter_axi_slave_tb;
         // R
         .RID(RID), .RDATA(RDATA), .RRESP(RRESP), .RLAST(RLAST),
         .RVALID(RVALID), .RREADY(RREADY), .RUSER(RUSER),
-        .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i)
+        .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i),
+        .cam_io_ctrl_o(cam_io_ctrl_o)
     );
+
+    wire [3:0] cam_io_ctrl_o;   // MBX3[3:0] -> J11 polarity/lane swap control
 
     // =========================================================================
     // Test tasks
@@ -486,6 +489,26 @@ module counter_axi_slave_tb;
             errors = errors + 1;
         end else begin
             $display("  PASS: Mailbox byte strobe honored (0xCAFE3344)");
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 10: MBX3 drives cam_io_ctrl_o (J11 polarity/lane swap control)
+        // ---------------------------------------------------------------------
+        $display("Test 10: MBX3 -> cam_io_ctrl_o (camera IO swap control)");
+        axi_write(8'h00, 32'h1C, 32'h00000005, 4'b1111, write_resp, write_id);
+        if (cam_io_ctrl_o !== 4'h5) begin
+            $display("  FAIL: cam_io_ctrl_o should be 4'h5, got 4'h%h", cam_io_ctrl_o);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: cam_io_ctrl_o tracks MBX3[3:0] (4'h5)");
+        end
+        axi_write(8'h00, 32'h1C, 32'h00000000, 4'b1111, write_resp, write_id);
+        if (cam_io_ctrl_o !== 4'h0) begin
+            $display("  FAIL: cam_io_ctrl_o should be 4'h0, got 4'h%h", cam_io_ctrl_o);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: cam_io_ctrl_o clears with MBX3 (4'h0)");
         end
         $display("");
 

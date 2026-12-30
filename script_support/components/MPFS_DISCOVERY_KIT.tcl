@@ -252,6 +252,7 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"LED4" "IMX477_IF_TOP_0:led_fram
 # Camera status -> counter-slave hardware mailboxes (MBX0 link / MBX1 frames)
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:cam_link" "FIC_0_PERIPHERALS_0:CAM_LINK" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"IMX477_IF_TOP_0:frame_toggle" "FIC_0_PERIPHERALS_0:CAM_FRAME_TOGGLE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC_0_PERIPHERALS_0:CAM_IO_CTRL" "IMX477_IF_TOP_0:cam_io_ctrl" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP1" "MSS_WRAPPER_0:MSS_INT_F2M[6:6]" }
