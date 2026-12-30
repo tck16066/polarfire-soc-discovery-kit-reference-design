@@ -37,6 +37,7 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {DMA_CONTROLLER_IRQ} -port_
 sd_create_scalar_port -sd_name ${sd_name} -port_name {COUNTER_IRQ} -port_direction {OUT}
 # Camera-status inputs from IMX477_IF_TOP (M1 mailbox observation path)
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_LINK} -port_direction {IN}
+sd_create_bus_port -sd_name ${sd_name} -port_name {CAM_STATUS} -port_direction {IN} -port_range {[5:0]}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_FRAME_TOGGLE} -port_direction {IN}
 
 
@@ -237,6 +238,7 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"COUNTER_AXI_SLAVE:IRQ" "COUNTER_IRQ" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_LINK" "COUNTER_AXI_SLAVE:cam_link_i" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_STATUS" "COUNTER_AXI_SLAVE:cam_status_i" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_FRAME_TOGGLE" "COUNTER_AXI_SLAVE:cam_frame_toggle_i" }
 
 

@@ -26,6 +26,8 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_LP_DATA_N} -port_direct
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_LP_DATA} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {RX_CLK_G} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {training_done_o} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {L0_TRAIN_DONE} -port_direction {OUT}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_TRAIN_DONE} -port_direction {OUT}
 
 # Create top level Bus Ports
 sd_create_bus_port -sd_name ${sd_name} -port_name {RXD_N} -port_direction {IN} -port_range {[1:0]} -port_is_pad {1}
@@ -92,8 +94,8 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {PF_IOD_0:EYE_MONITOR
 sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_0:A" "RESET_CAM_TRAIN:FABRIC_RESET_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_0:B" "CLK_TRAIN_DONE" "PF_IOD_0:CLK_TRAIN_DONE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_0:Y" "MIPI_TRAINING_LITE_C0_0:RESET_N_I" "MIPI_TRAINING_LITE_C0_1:RESET_N_I" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_1:A" "MIPI_TRAINING_LITE_C0_0:TRAINING_DONE_O" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_1:B" "MIPI_TRAINING_LITE_C0_1:TRAINING_DONE_O" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_1:A" "MIPI_TRAINING_LITE_C0_0:TRAINING_DONE_O" "L0_TRAIN_DONE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_1:B" "MIPI_TRAINING_LITE_C0_1:TRAINING_DONE_O" "L1_TRAIN_DONE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"AND2_1:Y" "training_done_o" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"ARST_N" "PF_IOD_0:ARST_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLK_TRAIN_ERROR" "PF_IOD_0:CLK_TRAIN_ERROR" }

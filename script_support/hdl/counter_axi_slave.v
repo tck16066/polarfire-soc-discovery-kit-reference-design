@@ -8,10 +8,12 @@
 //
 // Registers: 0x00 COUNTER (RO, reads as BASE + free-running 1 Hz count), 0x04 BASE (RW),
 //            0x08 IRQ_STATUS (RO; bit0 = pending, write-1-to-clear), 0x0C HEARTBEAT (RO, @ACLK)
-//            0x10 MBX0 = CAM_LINK (RO hardware status: bit0 = sticky training-done)
+//            0x10 MBX0 = CAM_STATUS (RO: bit0 sticky link; bits[6:1] = M1 diag:
+//                   rxclk level, pll_lock, clk_train_err, clk_train_done, l1, l0)
 //            0x14 MBX1 = CAM_FRAMES (RO hardware status: FRAME_END count via toggle CDC)
-//            0x18-0x20 MBX2..MBX4 (RW scratch, general-purpose debug mailboxes)
-//            Writes to MBX0/MBX1 return OKAY but are ignored (hardware-owned).
+//            0x18       MBX2 = RX_CLK_G edge counter (RO; diag)
+//            0x1C-0x20 MBX3..MBX4 (RW scratch, general-purpose debug mailboxes)
+//            Writes to MBX0/MBX1/MBX2 return OKAY but are ignored (hardware-owned).
 //            Camera-status inputs cam_link_i / cam_frame_toggle_i come from
 //            camera_status (pixel-clock domain); synced/edge-detected here.
 //
@@ -77,7 +79,8 @@ module counter_axi_slave (
 
     // Camera-status inputs (M1 observation; pixel-clock domain signals):
     input  wire        cam_link_i,          // sticky training-done (2FF'd upstream)
-    input  wire        cam_frame_toggle_i   // toggles once per decoder FRAME_END
+    input  wire        cam_frame_toggle_i,  // toggles once per decoder FRAME_END
+    input  wire [5:0]  cam_status_i         // M1 diag: {l0,l1,clk_done,clk_err,pll_lock,rxclk}
 );
 
     localparam [7:0] REG_COUNTER    = 8'h00;
@@ -106,7 +109,7 @@ module counter_axi_slave (
     reg [31:0] counter;
     reg [31:0] heartbeat;
     reg [31:0] base;
-    reg [31:0] mbx2, mbx3, mbx4; // debug mailboxes (RW scratch; MBX0/1 are hardware status now)
+    reg [31:0] mbx3, mbx4; // debug mailboxes (RW scratch; MBX0/1/2 are hardware-owned now)
 
     // ---------------- camera-status observation (hardware-driven MBX0/MBX1) ----
     // cam_link_i: quasi-static level from the pixel domain -> 2FF sync.
@@ -116,17 +119,33 @@ module counter_axi_slave (
     reg cam_link_meta, cam_link_sync;
     reg ft_meta, ft_sync;
     reg [31:0] frame_count;
+    // M1 diagnostics: cam_status_i[5:0] = {l0_done, l1_done, clk_train_done,
+    // clk_train_error, pll_lock, rxclk}. Bits 1..5 are quasi-static status
+    // (2FF synced); bit 0 (rxclk = recovered MIPI clock, ~56 MHz) is also
+    // 2FF synced, then edge-detected into rxclk_edges so
+    // the FABCLK domain can prove the clock lane is alive (mbx2).
+    reg [5:0]  stat_meta, stat_sync;
+    reg        rxclk_d;
+    reg [23:0] rxclk_edges;
+    wire       rxclk_edge = stat_sync[0] ^ rxclk_d;
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             cam_link_meta <= 1'b0; cam_link_sync <= 1'b0;
             ft_meta <= 1'b0;       ft_sync <= 1'b0;
             frame_count <= 32'd0;
+            stat_meta <= 6'd0;     stat_sync <= 6'd0;
+            rxclk_d <= 1'b0;
+            rxclk_edges <= 24'd0;
         end else begin
             cam_link_meta <= cam_link_i;
             cam_link_sync <= cam_link_meta;
             ft_meta <= cam_frame_toggle_i;
             ft_sync <= ft_meta;
             if (ft_meta ^ ft_sync) frame_count <= frame_count + 1'b1;
+            stat_meta <= cam_status_i;
+            stat_sync <= stat_meta;
+            rxclk_d <= stat_sync[0];
+            if (rxclk_edge) rxclk_edges <= rxclk_edges + 1'b1;
         end
     end
     reg        irq_pending;    // set by each 1 Hz increment; cleared by W1C to 0x08
@@ -186,9 +205,9 @@ module counter_axi_slave (
                     REG_BASE:      begin r_data <= base;      r_resp <= RESP_OKAY;   end
                     REG_IRQ_STATUS: begin r_data <= {31'd0, irq_pending}; r_resp <= RESP_OKAY; end
                     REG_HEARTBEAT: begin r_data <= heartbeat; r_resp <= RESP_OKAY;   end
-                    REG_MBX0:      begin r_data <= {31'd0, cam_link_sync}; r_resp <= RESP_OKAY; end
+                    REG_MBX0:      begin r_data <= {25'd0, stat_sync, cam_link_sync}; r_resp <= RESP_OKAY; end
                     REG_MBX1:      begin r_data <= frame_count;            r_resp <= RESP_OKAY; end
-                    REG_MBX2:      begin r_data <= mbx2; r_resp <= RESP_OKAY;   end
+                    REG_MBX2:      begin r_data <= {8'd0, rxclk_edges}; r_resp <= RESP_OKAY; end
                     REG_MBX3:      begin r_data <= mbx3; r_resp <= RESP_OKAY;   end
                     REG_MBX4:      begin r_data <= mbx4; r_resp <= RESP_OKAY;   end
                     default:       begin r_data <= 32'd0;
@@ -230,7 +249,7 @@ module counter_axi_slave (
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             wr_busy <= 1'b0; w_addr <= 32'd0; wid_latch <= 8'd0; base <= 32'd0;
-            mbx2 <= 32'd0; mbx3 <= 32'd0; mbx4 <= 32'd0;   // MBX0/1 hardware-owned
+            mbx3 <= 32'd0; mbx4 <= 32'd0;   // MBX0/1/2 hardware-owned
             w_start_ok <= 1'b1;
             b_valid <= 1'b0; b_resp <= RESP_OKAY; bid_r <= 8'd0; buser_r <= 1'b0;
         end else begin
@@ -259,14 +278,8 @@ module counter_axi_slave (
                     if (WSTRB[2]) base[23:16] <= WDATA[23:16];
                     if (WSTRB[3]) base[31:24] <= WDATA[31:24];
                 end
-                // MBX0/MBX1 writes are accepted (OKAY) but ignored: those
-                // offsets are hardware-driven camera status now.
-                if (w_addr[7:0] == REG_MBX2) begin
-                    if (WSTRB[0]) mbx2[7:0]   <= WDATA[7:0];
-                    if (WSTRB[1]) mbx2[15:8]  <= WDATA[15:8];
-                    if (WSTRB[2]) mbx2[23:16] <= WDATA[23:16];
-                    if (WSTRB[3]) mbx2[31:24] <= WDATA[31:24];
-                end
+                // MBX0/MBX1/MBX2 writes are accepted (OKAY) but ignored:
+                // those offsets are hardware-driven camera status now.
                 if (w_addr[7:0] == REG_MBX3) begin
                     if (WSTRB[0]) mbx3[7:0]   <= WDATA[7:0];
                     if (WSTRB[1]) mbx3[15:8]  <= WDATA[15:8];

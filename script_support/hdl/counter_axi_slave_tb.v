@@ -17,6 +17,7 @@ module counter_axi_slave_tb;
     // Camera-status inputs (M1 observation path)
     reg cam_link_i = 0;
     reg cam_frame_toggle_i = 0;
+    reg [5:0] cam_status_i = 0;
 
     // 125 MHz clock = 8 ns period
     always #4 ACLK = ~ACLK;
@@ -104,7 +105,8 @@ module counter_axi_slave_tb;
         // R
         .RID(RID), .RDATA(RDATA), .RRESP(RRESP), .RLAST(RLAST),
         .RVALID(RVALID), .RREADY(RREADY), .RUSER(RUSER),
-        .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i)
+        .cam_link_i(cam_link_i), .cam_frame_toggle_i(cam_frame_toggle_i),
+        .cam_status_i(cam_status_i)
     );
 
     // =========================================================================
@@ -453,17 +455,18 @@ module counter_axi_slave_tb;
             $display("  FAIL: MBX1 write should be ignored (still 0x3), got 0x%08h", read_data);
             errors = errors + 1;
         end
-        // MBX2..4 remain RW scratch
+        // MBX2 is now RO (rxclk edge counter); MBX3..4 remain RW scratch
         axi_write(8'h00, 32'h18, 32'hCAFEBABE, 4'b1111, write_resp, write_id);
+        axi_write(8'h00, 32'h1C, 32'hCAFEBABE, 4'b1111, write_resp, write_id);
         axi_write(8'h00, 32'h20, 32'hA5A55A5A, 4'b1111, write_resp, write_id);
         axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'hCAFEBABE) begin
-            $display("  FAIL: MBX2 should be 0xCAFEBABE, got 0x%08h", read_data);
+        if (read_data !== 32'd0) begin
+            $display("  FAIL: MBX2 (RO rxclk counter, no toggles yet) should read 0, got 0x%08h", read_data);
             errors = errors + 1;
         end
         axi_read(8'h00, 32'h1C, read_data, read_resp, read_id, read_last);
-        if (read_data !== 32'd0) begin
-            $display("  FAIL: MBX3 (untouched) should still read 0, got 0x%08h", read_data);
+        if (read_data !== 32'hCAFEBABE) begin
+            $display("  FAIL: MBX3 should be 0xCAFEBABE, got 0x%08h", read_data);
             errors = errors + 1;
         end
         axi_read(8'h00, 32'h20, read_data, read_resp, read_id, read_last);
@@ -471,21 +474,66 @@ module counter_axi_slave_tb;
             $display("  FAIL: MBX4 should be 0xA5A55A5A, got 0x%08h", read_data);
             errors = errors + 1;
         end
-        if (errors == 0) $display("  PASS: MBX2..4 scratch write/readback OK");
+        if (errors == 0) $display("  PASS: MBX2 RO + MBX3..4 scratch write/readback OK");
         $display("");
 
         // ---------------------------------------------------------------------
-        // Test 9: Byte strobe on a scratch mailbox (MBX2 partial write)
+        // Test 9: Byte strobe on a scratch mailbox (MBX3 partial write)
         // ---------------------------------------------------------------------
-        $display("Test 9: Mailbox byte strobe (partial write to MBX2)");
-        // MBX2 = 0xCAFEBABE; write 0x11223344 with WSTRB=0011 -> only bytes 0-1 update
-        axi_write(8'h00, 32'h18, 32'h11223344, 4'b0011, write_resp, write_id);
-        axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
+        $display("Test 9: Mailbox byte strobe (partial write to MBX3)");
+        // MBX3 = 0xCAFEBABE; write 0x11223344 with WSTRB=0011 -> only bytes 0-1 update
+        axi_write(8'h00, 32'h1C, 32'h11223344, 4'b0011, write_resp, write_id);
+        axi_read(8'h00, 32'h1C, read_data, read_resp, read_id, read_last);
         if (read_data !== 32'hCAFE3344) begin
             $display("  FAIL: Partial write should give 0xCAFE3344, got 0x%08h", read_data);
             errors = errors + 1;
         end else begin
             $display("  PASS: Mailbox byte strobe honored (0xCAFE3344)");
+        end
+        $display("");
+
+        // ---------------------------------------------------------------------
+        // Test 10: M1 diagnostic observability (cam_status pack + rxclk counter)
+        // ---------------------------------------------------------------------
+        $display("Test 10: Diagnostic status (cam_status pack + rxclk edge counter)");
+        // Drive cam_status_i = {l0=1, l1=0, clk_done=1, clk_err=0, pll_lock=1, rxclk=1}
+        cam_status_i = 6'b101011;
+        repeat (5) @(posedge ACLK);
+        axi_read(8'h00, 32'h10, read_data, read_resp, read_id, read_last);
+        // bits[6:1] must mirror cam_status_i; bit0 = cam_link (still 1 from Test 8)
+        if (read_data[6:1] !== 6'b101011) begin
+            $display("  FAIL: MBX0 bits[6:1] should mirror cam_status_i (101011), got %b (0x%08h)", read_data[6:1], read_data);
+            errors = errors + 1;
+        end else if (read_data[0] !== 1'b1) begin
+            $display("  FAIL: MBX0 bit0 (cam_link) should still be 1, got 0x%08h", read_data);
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX0 packs cam_status bits[6:1] + sticky link bit0");
+        end
+        // Toggle rxclk (cam_status_i[0]) 300 times -> prescaled edge counter > 0
+        begin : t10_rxclk
+            integer k;
+            for (k = 0; k < 300; k = k + 1) begin
+                cam_status_i[0] = ~cam_status_i[0];
+                repeat (4) @(posedge ACLK);   // 32 ns half-period: every transition captured
+            end
+            repeat (20) @(posedge ACLK);      // let sync + prescale settle
+            axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
+            if (read_data < 32'd250 || read_data > 32'd350) begin
+                $display("  FAIL: MBX2 (rxclk edges) should be ~300 after 300 toggles, got %0d", read_data);
+                errors = errors + 1;
+            end else begin
+                $display("  PASS: MBX2 rxclk edge counter alive (%0d counts / 300 toggles)", read_data);
+            end
+        end
+        // MBX2 write must be ignored (RO)
+        axi_write(8'h00, 32'h18, 32'hDEADBEEF, 4'b1111, write_resp, write_id);
+        axi_read(8'h00, 32'h18, read_data, read_resp, read_id, read_last);
+        if (read_data === 32'hDEADBEEF) begin
+            $display("  FAIL: MBX2 write should be ignored (RO counter), got 0xDEADBEEF");
+            errors = errors + 1;
+        end else begin
+            $display("  PASS: MBX2 is RO (write ignored, counter intact)");
         end
         $display("");
 
