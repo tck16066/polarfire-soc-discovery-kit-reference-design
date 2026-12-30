@@ -17,21 +17,32 @@ Run on the board (fabric CoreI2C @ 0x40000200 = /dev/i2c-1, wired to the
 J11 SCCB pair T21/T20):
   python3 imx477_init.py [--bus 1] [--dry-run] [--force]
 
-Chip-ID check reads reg 0x0016 (expect 0x0477) via i2ctransfer when
-available; --force skips it. NOTE: the CoreI2C path (T21/T20) is exercised
-for the first time at M1 first light -- the M0 probe used the RTL SCCB
-master in camera_probe, not CoreI2C.
+Chip-ID check reads reg 0x0016 via i2ctransfer: 0x0477 = IMX477,
+0x0378 = IMX378 (the rpi driver family supports both; mode tables are
+shared, IMX378 adds 3 extra regs after the common table --
+imx378_regs[], imx477_rpi.c:2141). Hardware discovery 2026-12-29: the
+bench camera reads 0x0378 (IMX378), stable across repeated reads.
+The CoreI2C path (T21/T20 -> J11) is now hardware-proven (chip-ID reads
+returned data); the M0 probe had used the RTL SCCB master instead.
+--force overrides an unrecognized ID (uses IMX477 tables, no extra regs).
+Trigger-mode regs are skipped (driver default trigger_mode=0 = internal
+timing); on-sensor DPC regs 0x0b05/0x0b06 = 1 match the driver default.
 """
 import argparse
 import subprocess
 import sys
 import time
 
-ADDR = 0x1A            # IMX477 SCCB address (M0 probe verified ACK at 0x1A)
+ADDR = 0x1A            # IMX477/IMX378 SCCB address (M0 probe verified ACK at 0x1A)
 CHIP_ID_REG = 0x0016
-EXPECTED_CHIP_ID = 0x0477
+CHIP_IDS = {0x0477: "IMX477", 0x0378: "IMX378"}
+# IMX378 variant: driver applies 3 extra regs after the common table
+# (imx378_regs[], imx477_rpi.c:2141-2145); mode tables are shared.
+EXTRA_REGS_IMX378 = [(0x3E35, 0x01), (0x4421, 0x08), (0x3FF9, 0x00)]
+# On-sensor DPC (driver default dpc_enable=1 writes 0x0b05/0x0b06).
+DPC_REGS = [(0x0B05, 0x01), (0x0B06, 0x01)]
 MODE_SELECT = 0x0100
-MODE_STREAMING = 0x01
+MODE_STREAMING = 0x01   # IMX477_MODE_STREAMING (imx477_rpi.c:42)
 
 COMMON_REGS = [
     (0x0136, 0x18), (0x0137, 0x00), (0xE000, 0x00), (0xE07A, 0x01), (0x0808, 0x02), (0x4AE9, 0x18),
@@ -134,8 +145,9 @@ def main():
 
     n_common, n_mode = len(COMMON_REGS), len(MODE_2028X1080_REGS)
     if args.dry_run:
-        print(f"dry run: {n_common + n_mode + 1} writes "
-              f"(common {n_common}, mode {n_mode}, stream-on 1)")
+        print(f"dry run: {n_common + n_mode + len(DPC_REGS) + 1} writes base "
+              f"(common {n_common}, mode {n_mode}, dpc {len(DPC_REGS)}, "
+              f"stream-on 1; +3 if IMX378 extra regs)")
         for reg, val in COMMON_REGS[:3] + MODE_2028X1080_REGS[:3]:
             print(f"  0x{reg:04X} <= 0x{val:02X}")
         print(f"  sleep 50 ms")
@@ -145,18 +157,27 @@ def main():
     import smbus
     bus = smbus.SMBus(args.bus)
 
-    if not args.force:
-        cid = check_chip_id(args.bus)
-        if cid is None:
-            print("WARN: chip-ID check unavailable (i2ctransfer missing/failed); continuing")
-        elif cid != EXPECTED_CHIP_ID:
-            print(f"ERROR: chip ID 0x{cid:04X} != expected 0x{EXPECTED_CHIP_ID:04X}; --force to override")
-            return 1
-        else:
-            print(f"chip ID OK: 0x{cid:04X}")
+    cid = check_chip_id(args.bus)
+    if cid is None:
+        print("WARN: chip-ID read failed; assuming IMX477 tables, no extra regs")
+        sensor, extra = "IMX477(unverified)", []
+    elif cid in CHIP_IDS:
+        sensor = CHIP_IDS[cid]
+        extra = EXTRA_REGS_IMX378 if cid == 0x0378 else []
+        print(f"chip ID OK: 0x{cid:04X} -> {sensor}" + (" (+3 extra regs)" if extra else ""))
+    elif args.force:
+        print(f"WARN: unknown chip ID 0x{cid:04X}; --force given -> IMX477 tables")
+        sensor, extra = f"unknown(0x{cid:04X},forced)", []
+    else:
+        print(f"ERROR: chip ID 0x{cid:04X} not recognized; --force to override")
+        return 1
 
     total = 0
-    for name, table in (("common", COMMON_REGS), ("mode", MODE_2028X1080_REGS)):
+    tables = [("common", COMMON_REGS)]
+    if extra:
+        tables.append(("extra", extra))
+    tables += [("mode", MODE_2028X1080_REGS), ("dpc", DPC_REGS)]
+    for name, table in tables:
         for reg, val in table:
             try:
                 write_reg(bus, reg, val)
@@ -171,7 +192,7 @@ def main():
         print(f"ERROR stream-on (0x{MODE_SELECT:04X}): {exc}")
         return 1
     print(f"streaming: {total} registers written + 0x{MODE_SELECT:04X}=1 "
-          f"(IMX477 2028x1080@50fps RAW8, 2-lane, 450 Mbps/lane, 112.5 Mpx/s)")
+          f"({sensor} 2028x1080@50fps RAW8, 2-lane, 450 Mbps/lane, 112.5 Mpx/s)")
     return 0
 
 if __name__ == "__main__":
