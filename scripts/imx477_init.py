@@ -119,8 +119,20 @@ MODE_2028X1080_REGS = [
     (0x3F57, 0x6C),
 ]
 
-def write_reg(bus, reg, val):
-    bus.write_i2c_block_data(ADDR, [(reg >> 8) & 0xFF, reg & 0xFF, val & 0xFF])
+def write_reg(bus_num, reg, val):
+    """Raw I2C write [reg_hi, reg_lo, val] via i2ctransfer.
+
+    The board's smbus 1.1 only offers SMBus-framed block writes
+    (write_i2c_block_data(addr, cmd, [vals]) inserts cmd+count bytes),
+    which is wrong for the SCCB triplet; i2ctransfer does the raw
+    transaction and is already proven on this board (chip-ID reads).
+    """
+    proc = subprocess.run(
+        ["i2ctransfer", "-y", str(bus_num), f"w3@0x{ADDR:02X}",
+         f"0x{(reg >> 8) & 0xFF:02X}", f"0x{reg & 0xFF:02X}", f"0x{val & 0xFF:02X}"],
+        capture_output=True, text=True, timeout=5)
+    if proc.returncode != 0:
+        raise OSError((proc.stderr or proc.stdout).strip() or "i2ctransfer write failed")
 
 def check_chip_id(bus_num):
     """Return chip id from reg 0x0016, or None if unavailable."""
@@ -154,9 +166,6 @@ def main():
         print(f"  0x{MODE_SELECT:04X} <= 0x{MODE_STREAMING:02X}")
         return 0
 
-    import smbus
-    bus = smbus.SMBus(args.bus)
-
     cid = check_chip_id(args.bus)
     if cid is None:
         print("WARN: chip-ID read failed; assuming IMX477 tables, no extra regs")
@@ -180,14 +189,14 @@ def main():
     for name, table in tables:
         for reg, val in table:
             try:
-                write_reg(bus, reg, val)
+                write_reg(args.bus, reg, val)
             except OSError as exc:
                 print(f"ERROR writing {name} reg 0x{reg:04X}: {exc}")
                 return 1
             total += 1
     time.sleep(0.05)
     try:
-        write_reg(bus, MODE_SELECT, MODE_STREAMING)
+        write_reg(args.bus, MODE_SELECT, MODE_STREAMING)
     except OSError as exc:
         print(f"ERROR stream-on (0x{MODE_SELECT:04X}): {exc}")
         return 1
