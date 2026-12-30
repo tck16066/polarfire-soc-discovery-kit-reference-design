@@ -1117,3 +1117,17 @@ discriminates five failure stages —
 Build: v5 (`f49888f`), stale-project trap honored (v4 project archived as
 `MPFS_DISCOVERY_v4_fail_pnr`, log preserved as `/tmp/m1_b5.log.fail4`).
 Board stays on v2 fabric until v5 flashes.
+**v5 generation failure -> v5.1 (scalar ports).** First v5 attempt (f49888f)
+died at generation in 46 s: `sd_connect_pins` rejects top-level bus-port slice
+notation -- `cam_status[0]` on the RX_CLK_G net line failed with `Parameter
+'to' is missing or has invalid value` (IF_TOP.tcl:145). `sd_create_pin_slices`
+has precedent only for instance pins (mipi_ip_0:TRAINING_DONE_I), not
+top-level ports. Fix: the six diagnostic signals go scalar end-to-end --
+IF_TOP six OUT scalars (rxclk_obs, pll_lock_obs, clk_train_err,
+clk_train_done, l1_train_done, l0_train_done), FIC six IN scalars, KIT six
+scalar wires; the counter slave takes six scalar inputs and packs them
+internally (`wire [5:0] cam_status = {...}`), so the sync / edge-counter /
+mbx0-pack logic is unchanged. Sims: TB 10/10 + camera_status 6/6 (v5.1,
+5c11879). Lesson recorded in the fabric-programming skill. Rebuild launched
+(stale-project trap honored: v5 project archived as MPFS_DISCOVERY_v5_fail_gen,
+log preserved as /tmp/m1_b5.log.fail5).
