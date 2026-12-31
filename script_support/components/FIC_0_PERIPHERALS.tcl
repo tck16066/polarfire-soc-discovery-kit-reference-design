@@ -44,9 +44,16 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {CLK_TRAIN_DONE} -port_dire
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L0_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_FRAME_TOGGLE} -port_direction {IN}
+# M3 capture packed-beat stream from OV5647_IF_TOP_0 (capture_packer, ACLK domain)
+sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_TLAST} -port_direction {IN}
+sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_TVALID} -port_direction {IN}
 # M2 pixel-validity taps (whole-bus IN, from OV5647_IF_TOP_0 via kit top):
 sd_create_bus_port -sd_name ${sd_name} -port_name {DATA_TYPE_OBS} -port_direction {IN} -port_range {[7:0]}
 sd_create_bus_port -sd_name ${sd_name} -port_name {WORD_COUNT_OBS} -port_direction {IN} -port_range {[15:0]}
+# M3 capture packed-beat stream buses (from OV5647_IF_TOP_0 capture_packer)
+sd_create_bus_port -sd_name ${sd_name} -port_name {CAM_TDATA} -port_direction {IN} -port_range {[63:0]}
+sd_create_bus_port -sd_name ${sd_name} -port_name {CAM_TKEEP} -port_direction {IN} -port_range {[7:0]}
+sd_create_bus_port -sd_name ${sd_name} -port_name {CAM_TUSER} -port_direction {IN} -port_range {[15:0]}
 
 
 # Create top level Bus Ports
@@ -238,12 +245,15 @@ sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -
 # DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {frame_writer} -instance_name {FRAME_WRITER}
-# Tie off frame_writer stream inputs (decoder stream not connected yet)
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TDATA_I} -value {GND}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TKEEP_I} -value {GND}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TLAST_I} -value {GND}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TUSER_I} -value {GND}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TVALID_I} -value {GND}
+# frame_writer stream inputs <- capture_packer via OV5647_IF_TOP_0 (M3).
+# TDATA_I/TKEEP_I/TLAST_I/TUSER_I/TVALID_I are now driven by the packed-beat
+# stream (BOUNDARY_MODE=2 consumes TUSER_I[0]=SOF and TUSER_I[3]=frame-valid);
+# the explicit frame_start_i/frame_end_i strobes are unused in mode 2 -> GND.
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_TDATA" "FRAME_WRITER:TDATA_I" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_TKEEP" "FRAME_WRITER:TKEEP_I" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_TLAST" "FRAME_WRITER:TLAST_I" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_TUSER" "FRAME_WRITER:TUSER_I" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_TVALID" "FRAME_WRITER:TVALID_I" }
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:frame_start_i} -value {GND}
 sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:frame_end_i} -value {GND}
 

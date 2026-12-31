@@ -3,17 +3,17 @@
 
 // capture_path_tb.v
 //
-// End-to-end integration testbench for the capture chain that will be wired into
-// the fabric:  decoder model (PIXEL_CLOCK) -> capture_cdc (DATA_W=10 CDC) ->
-// capture_packer (ACLK) -> [frame_writer].  This proves the exact topology and
-// the DATA_W=10 parameterisation in sim BEFORE the SmartDesign rewiring, and in
-// particular that the packer's regenerated framing (SOF pulse + held
-// frame-valid) survives the clock-domain crossing.
+// End-to-end integration testbench for the capture chain wired into the
+// fabric:  decoder model (PIXEL_CLOCK, AXI4-Stream) -> capture_cdc_raw10
+// (64-bit beat in / 10-bit pixel out) -> capture_packer (ACLK) -> [frame_writer].
 //
-// The decoder model emits two 32-pixel frames separated by a blanking gap:
-//   - TUSER[0] (SOF) on each frame's first pixel, TUSER[3] (frame-valid) held
-//     on every active pixel (the packer ignores TUSER[3] and re-derives framing
-//     from a SOF-resynced pixel count, exactly as it will on hardware).
+// The decoder model reproduces the REAL mipicsi2rxdecoderPF 6.0.0 G_FORMAT=1
+// beat geometry (verified from the core generator output): TDATA_O[63:0] with
+// the RAW10 pixel in [9:0] (UG DS50003472 §6.3 Example B), TKEEP_O[7:0] all
+// ones, TUSER_O[3:0] with [0]=SOF and [3]=frame valid, TVALID_O source-valid,
+// TLAST_O per-line.
+//
+// The decoder model emits two 32-pixel frames separated by a blanking gap.
 // Checks: 10 packed beats total (2 frames x 5), SOF tags only the first beat of
 // each frame, frame-valid is held across all beats, frame 0's 40 bytes match the
 // expected MIPI RAW10 packing, and wfull never asserts.  Pure Verilog-2005.
@@ -33,17 +33,17 @@ module capture_path_tb;
     // ---- resets ----
     reg wrst_n, rrst_n, rst_n;
 
-    // ---- decoder model -> capture_cdc write side ----
+    // ---- decoder model -> capture_cdc_raw10 write side (64-bit AXI4-Stream) ----
     reg              wr_en;
-    reg  [PIX_W-1:0] wdata;
-    reg  [1:0]       wkeep;
+    reg  [63:0]      wdata;
+    reg  [7:0]       wkeep;
     reg              wlast;
-    reg  [15:0]      wuser;
+    reg  [3:0]       wuser;
     wire             wfull;
 
-    // ---- capture_cdc read side -> capture_packer ----
+    // ---- capture_cdc_raw10 read side -> capture_packer ----
     wire [PIX_W-1:0] rdata;
-    wire [1:0]       rkeep;
+    wire [7:0]       rkeep;
     wire             rlast;
     wire [15:0]      ruser;
     wire             rvalid;
@@ -56,12 +56,7 @@ module capture_path_tb;
     wire [15:0] TUSER_O;
     wire        TVALID_O;
 
-    capture_cdc #(
-        .DATA_W     (PIX_W),
-        .KEEP_W     (2),
-        .USER_W     (16),
-        .FIFO_DEPTH (256)
-    ) u_cdc (
+    capture_cdc_raw10 u_cdc (
         .wclk   (wclk),
         .wrst_n (wrst_n),
         .wr_en  (wr_en),
@@ -122,6 +117,7 @@ module capture_path_tb;
     integer errors = 0;
 
     // ---- decoder model: one frame of PPF pixels + a blanking gap ----
+    // Real decoder geometry: pixel in TDATA[9:0], TKEEP all-ones, TUSER[3:0].
     task send_frame(input integer f);
         integer i;
         reg [PIX_W-1:0] px;
@@ -131,13 +127,13 @@ module capture_path_tb;
                 px                 = ((f*PPF + i)*37 + 11) & 10'h3FF;
                 fed_px[f*PPF + i]  = px;
                 wr_en  = 1'b1;
-                wdata  = px;
-                wkeep  = 2'b11;
-                wlast  = 1'b0;
-                wuser  = (i == 0) ? 16'h0009 : 16'h0008;  // [0]SOF first, [3]valid
+                wdata  = {54'd0, px};              // pixel in [9:0]
+                wkeep  = 8'hFF;
+                wlast  = (i == PPF-1);             // line-end on the last pixel
+                wuser  = (i == 0) ? 4'h9 : 4'h8;   // [0]SOF first, [3]valid
             end
             @(negedge wclk);
-            wr_en = 1'b0; wuser = 16'd0;          // blanking gap
+            wr_en = 1'b0; wuser = 4'd0; wlast = 1'b0;   // blanking gap
             repeat (12) @(negedge wclk);
         end
     endtask
@@ -145,7 +141,7 @@ module capture_path_tb;
     // ---------------- main ----------------
     initial begin
         wrst_n = 1'b0; rrst_n = 1'b0; rst_n = 1'b0;
-        wr_en  = 1'b0; wdata = {PIX_W{1'b0}}; wkeep = 2'b00; wlast = 1'b0; wuser = 16'd0;
+        wr_en  = 1'b0; wdata = 64'd0; wkeep = 8'd0; wlast = 1'b0; wuser = 4'd0;
 
         // reset with BOTH clocks running (the capture_cdc full-TB lesson)
         repeat (6) @(posedge wclk);
@@ -209,7 +205,7 @@ module capture_path_tb;
             end
 
         if (errors == 0)
-            $display("PASS capture_path: decoder->capture_cdc(DATA_W=10)->capture_packer: %0d beats, per-frame SOF+frame-valid across CDC, frame0 bytes match, no overflow", beat_count);
+            $display("PASS capture_path: decoder(64b beat)->capture_cdc_raw10->capture_packer: %0d beats, per-frame SOF+frame-valid across CDC, frame0 bytes match, no overflow", beat_count);
         else
             $display("=== capture_path TB: %0d ERROR(S) ===", errors);
         $finish;

@@ -232,14 +232,16 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CK0" "MSS_WRAPPER_0:CK0" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CK0_N" "MSS_WRAPPER_0:CK0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CKE0" "MSS_WRAPPER_0:CKE0" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:EXT_RST_N" "SWITCH2" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_0_CLK" "FIC_0_PERIPHERALS_0:ACLK" "MSS_WRAPPER_0:FIC_0_ACLK" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_0_CLK" "FIC_0_PERIPHERALS_0:ACLK" "MSS_WRAPPER_0:FIC_0_ACLK" "OV5647_IF_TOP_0:ACLK_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_1_CLK" "MSS_WRAPPER_0:FIC_1_ACLK" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_2_CLK" "MSS_WRAPPER_0:FIC_2_ACLK" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:FIC_3_CLK" "FIC_3_PERIPHERALS_0:PCLK" "MSS_WRAPPER_0:FIC_3_PCLK" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_DLL_LOCKS" "MSS_WRAPPER_0:MSS_DLL_LOCKS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_RESETN" "MSS_WRAPPER_0:MSS_RESET_N_F2M" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:MSS_TO_FABRIC_RESETN" "MSS_WRAPPER_0:MSS_RESET_N_M2F" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:REF_CLK_50MHz" "REF_CLK_50MHz" "OV5647_IF_TOP_0:ACLK_I" }
+# M3: ACLK_I moved to FIC_0_CLK (net above) — capture_cdc read side + capture_packer
+# must be source-synchronous with frame_writer (FIC_0_PERIPHERALS_0:ACLK == FIC_0_CLK).
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:REF_CLK_50MHz" "REF_CLK_50MHz" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_0_CLK" "FIC_0_PERIPHERALS_0:ARESETN" "OV5647_IF_TOP_0:ARST_N" "OV5647_IF_TOP_0:TRNG_RST_N" "OV5647_IF_TOP_0:ARESETN_I" }
 # OV5647_IF_TOP_0 connections (MIPI CSI-2 RX chain - Milestone 1)
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "OV5647_IF_TOP_0:MIPI_RX_CLK_N" }
@@ -261,6 +263,12 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:frame_toggle" "
 # M2 pixel-validity taps (decoder DATA_TYPE_O / WORD_COUNT_O -> MBX0 via counter slave)
 sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:DATA_TYPE_OBS" "FIC_0_PERIPHERALS_0:DATA_TYPE_OBS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:WORD_COUNT_OBS" "FIC_0_PERIPHERALS_0:WORD_COUNT_OBS" }
+# M3 capture packed-beat stream: OV5647_IF_TOP_0 capture_packer -> FIC_0_PERIPHERALS frame_writer
+sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:CAP_TDATA_O" "FIC_0_PERIPHERALS_0:CAM_TDATA" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:CAP_TKEEP_O" "FIC_0_PERIPHERALS_0:CAM_TKEEP" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:CAP_TLAST_O" "FIC_0_PERIPHERALS_0:CAM_TLAST" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:CAP_TUSER_O" "FIC_0_PERIPHERALS_0:CAM_TUSER" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"OV5647_IF_TOP_0:CAP_TVALID_O" "FIC_0_PERIPHERALS_0:CAM_TVALID" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CLOCKS_AND_RESETS_0:RESETN_FIC_3_CLK" "FIC_3_PERIPHERALS_0:PRESETN" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CS0_N" "MSS_WRAPPER_0:CS0_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DIP1" "MSS_WRAPPER_0:MSS_INT_F2M[6:6]" }
