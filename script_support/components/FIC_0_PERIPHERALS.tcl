@@ -244,7 +244,7 @@ sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -
 
 # DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}
-sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {frame_writer} -instance_name {FRAME_WRITER}
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {frame_writer_m2} -instance_name {FRAME_WRITER}
 # frame_writer stream inputs <- capture_packer via OV5647_IF_TOP_0 (M3).
 # TDATA_I/TKEEP_I/TLAST_I/TUSER_I/TVALID_I are now driven by the packed-beat
 # stream (BOUNDARY_MODE=2 consumes TUSER_I[0]=SOF and TUSER_I[3]=frame-valid);

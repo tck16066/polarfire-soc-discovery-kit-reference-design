@@ -11,6 +11,7 @@ source components/COUNTER_AXI_SLAVE.tcl
 source components/DEBUG_SLAVE.tcl
 source components/CAMERA_STATUS.tcl
 source components/FRAME_WRITER.tcl
+source components/FRAME_WRITER_M2.tcl
 source components/CAPTURE_CDC_RAW10.tcl
 source components/CAPTURE_PACKER.tcl
 build_design_hierarchy
