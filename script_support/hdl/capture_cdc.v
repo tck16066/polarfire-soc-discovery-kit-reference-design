@@ -129,3 +129,4 @@ module capture_cdc #(
     assign {ruser, rlast, rkeep, rdata} = rentry;
 
 endmodule
+`default_nettype wire

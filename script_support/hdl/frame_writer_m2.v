@@ -229,3 +229,5 @@ module frame_writer_m2 (
     );
 
 endmodule
+
+`default_nettype wire

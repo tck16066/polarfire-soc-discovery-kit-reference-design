@@ -90,3 +90,5 @@ module capture_cdc_raw10 (
     assign rempty = f_rempty;
 
 endmodule
+
+`default_nettype wire
