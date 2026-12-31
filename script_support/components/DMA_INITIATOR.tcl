@@ -1128,7 +1128,7 @@ create_and_configure_core -core_vlnv {Actel:DirectCore:COREAXI4INTERCONNECT:2.9.
 "MASTER15_WRITE_SLAVE29:true"  \
 "MASTER15_WRITE_SLAVE30:true"  \
 "MASTER15_WRITE_SLAVE31:true"  \
-"NUM_MASTERS:1"  \
+"NUM_MASTERS:2"  \
 "NUM_MASTERS_WIDTH:1"  \
 "NUM_SLAVES:1"  \
 "NUM_THREADS:1"  \

@@ -1386,3 +1386,220 @@ TLAST/TUSER[0]=SOF, no TREADY), G_FORMAT:0 -> 1, DT reserved-memory carve-out
 0x90000000 / 16 MB (meta-tkemp), fabric -> DDR via the existing interconnect path
 (FIC_0_PERIPHERALS:AXI4mmaster0 -> MSS_WRAPPER:FIC_0_AXI4_INITIATOR). TB stimulus:
 hdl/AXI4_STREAM_DATA_GENERATOR.
+
+## 2026-12-30 — M2b frame writer RTL + simulation handoff (technical session)
+
+### Implemented on Xeon (uncommitted)
+
+- `script_support/hdl/frame_writer.v` and `script_support/hdl/frame_writer_tb.v` are new,
+  untracked files on branch `mipi-csi2-rx`; no commit or push was made.
+- The core implements eight 8 MiB-default slots, oldest-frame overwrite, 38-bit
+  AXI4 write addresses, 64-bit INCR bursts, a 32-bit full-AXI CSR slave, overflow
+  invalidation, and status/error registers. `BOUNDARY_MODE` 0 uses explicit
+  start/end strobes, 1 is generic TUSER[0]+TLAST framing, and 2 models the
+  decoder-like TUSER[0] start plus TUSER[3] falling-edge frame end.
+- Verification fixes: slot bounds now use the allocated slot base (the first
+  version incorrectly rejected slot 1 and later); the overflow/slot-error
+  combinational loop was removed; TUSER is the actual 16-bit port width.
+
+### Verification actually run on Xeon
+
+```sh
+cd /home/tckemp/fpga/polarfire-soc-discovery-kit-reference-design
+for mode in 0 1 2; do
+  iverilog -g2012 -Wall -Pframe_writer_tb.BOUNDARY_MODE=$mode \
+    -o /tmp/frame_writer_sim_$mode \
+    script_support/hdl/frame_writer.v script_support/hdl/frame_writer_tb.v
+  timeout 60 vvp /tmp/frame_writer_sim_$mode
+done
+yosys -p 'read_verilog -sv script_support/hdl/frame_writer.v;
+  hierarchy -check -top frame_writer; proc; opt; check'
+```
+
+- Modes 0, 1, and 2 each printed `ALL FRAME_WRITER TESTS PASSED` with
+  `FIFO_DEPTH=32`. Mode 0 covers nine frames/oldest overwrite, multi-burst AXI
+  writes under backpressure, overflow with WREADY stuck low, and a two-beat CSR
+  write/read burst with ID, response, and RLAST checks. Mode 2 deliberately
+  leaves TLAST low and ends the frame on the TUSER[3] falling edge.
+- Yosys reported `Found and reported 0 problems.` Generic Yosys also warned that
+  it replaced `fifo_data`/`fifo_keep` with registers; Libero memory inference,
+  resource usage, and timing are not verified.
+
+### Integration blockers / not done
+
+- No `hdl_source.tcl` registration, component wrapper, SmartDesign wiring,
+  Libero build, image build, board power operation, or flash was performed in
+  this round.
+- The existing generated decoder wrapper is G_FORMAT=0. It explicitly passes
+  `AXI_TDATA_WIDTH=64`, `AXI_TKEEP_WIDTH=8`, and `AXI_TSTROBE_WIDTH=8`; the
+  readable RTL declares `TUSER_O[15:0]`. A G_FORMAT=1 component must still be
+  generated and its actual ports/timing inspected.
+- The decoder stream is in `PIXEL_CLOCK_I` (the build log reports about 109.4
+  MHz actual and says the capture build must retune it toward 87.5 MHz), while
+  this writer has one `ACLK`. A CDC or a deliberate pixel-domain/interconnect
+  architecture is required. The inspected FIC0/DMA interconnect parameters have
+  `NUM_MASTERS:1` and `*_CLOCK_DOMAIN_CROSSING:false`; no spare master was wired.
+- Source inspection is not hardware proof of the boundary contract. The bundled
+  guide Table 5-4 says TUSER[0]=SOF and TLAST is line-end; the readable core
+  connects `EOF_I(w_sof_axi)` and drives `TUSER_O[0]=eof_dly1`, while
+  `TUSER_O[3]=frame_valid_dly1`. Mode 2 is therefore a simulation model, not a
+  claim that the hardware IP timing has been proven. Do not use TLAST as EOF.
+- The earlier build-log carve-out says `0x90000000`, 16 MB. The current
+  eight-frame requirement is eight 8 MiB slots = 64 MiB, so the reservation must
+  be re-evaluated as `0x90000000-0x93ffffff`, including DT overlap, fabric
+  reachability, and CPU cache invalidation/non-cached access. The 16 MB statement
+  is stale for this requirement.
+- The stream has no TREADY. FIFO depth, DDR stall tolerance, overflow behavior,
+  and actual-rate losslessness still require hardware-rate analysis and testing.
+
+### Book-writing handoff
+
+- Book owner: record the standalone RTL/simulation result in the session log and
+  the capture-core chapter/cookbook only with the qualifications above. Do not
+  publish “stream-to-DDR capture complete,” “TLAST is frame EOF,” or a verified
+  hardware ring yet. Suggested glossary terms: AXI4-Stream, TLAST, TUSER,
+  clock-domain crossing, ring buffer, and overwrite-oldest.
+- Technical lane still owns any RTL/Tcl/DT/driver changes and any build/flash
+  approval. This entry is a handoff, not a hardware verification claim.
+
+
+## 2026-12-30 — M2b integration status (technical session)
+
+### Completed integration steps
+
+- **RTL registration**: `frame_writer.v` added to `script_support/hdl_source.tcl`.
+- **Component Tcl**: Created `script_support/components/FRAME_WRITER.tcl` with `create_hdl_core` and AXI4 slave BIF for the CSR interface.
+- **FIC0 interconnect**: Modified `script_support/components/FIC0_INITIATOR.tcl` to add:
+  - `NUM_SLAVES:5` (was 4), `NUM_MASTERS:2` (was 1)
+  - `SLAVE4` at `0x60020000-0x60020fff`, `DATA_WIDTH:32`, for frame_writer CSR
+  - `MASTER1` with `DATA_WIDTH:64` for frame_writer AXI4 master (write-only)
+- **SmartDesign**: Modified `script_support/components/FIC_0_PERIPHERALS.tcl` to:
+  - Instantiate `frame_writer` as `FRAME_WRITER`
+  - Connect `ACLK` and `ARESETn`
+  - Connect CSR slave to `FIC0_INITIATOR:AXI4mslave4`
+- **Recursive source**: Added `source components/FRAME_WRITER.tcl` to `script_support/MPFS_DISCOVERY_KIT_recursive.tcl`.
+
+### Remaining integration work
+
+1. **AXI4 master connection**: The frame_writer's write-only AXI4 master (`M_AW*`, `M_W*`, `M_B*` channels) must connect to `FIC0_INITIATOR:AXI4mmaster1`. The master ports are scalar, not a BIF, so either:
+   - Add an AXI4 master BIF definition in `FRAME_WRITER.tcl`, or
+   - Connect each scalar port individually in `FIC_0_PERIPHERALS.tcl` (tedious but straightforward).
+
+2. **Stream input with CDC**: The frame_writer's stream input (`TDATA_I[63:0]`, `TKEEP_I[7:0]`, `TLAST_I`, `TUSER_I[15:0]`, `TVALID_I`, `frame_start_i`, `frame_end_i`) runs in the decoder's `PIXEL_CLOCK_I` domain (~109.4 MHz actual, must retune toward 87.5 MHz). The frame_writer's `ACLK` is in the fabric clock domain. A clock-domain crossing (CDC) is required:
+   - Option A: Run the entire frame_writer in `PIXEL_CLOCK_I` and use `MASTER1_CLOCK_DOMAIN_CROSSING:true` on the interconnect.
+   - Option B: Add an async FIFO or toggle-based CDC between the pixel clock and fabric clock domains.
+
+3. **Decoder G_FORMAT=1**: The decoder must be configured with `G_FORMAT:1` to output AXI4-Stream instead of native parallel data. The current generated wrapper is `G_FORMAT:0`. A fresh component generation with `G_FORMAT:1` is required, and the actual port widths/timing must be inspected before wiring.
+
+4. **Full Libero build**: Once the above connections are complete, run a full Libero synthesis/P&R/FPE build to verify the integration. The build will fail with "Unconnected input pin" errors until all frame_writer ports are connected.
+
+### Verification status
+
+- **Standalone simulation**: All three boundary modes (0, 1, 2) pass with `FIFO_DEPTH=32`. Mode 0 covers ring overwrite, AXI bursts/backpressure, overflow, and CSR burst tests. Mode 2 models decoder-like TUSER[3] falling-edge framing.
+- **Yosys**: `proc; opt; check` reports 0 problems. Generic Yosys warns that it replaces FIFO memories with registers; Libero memory inference and timing remain unverified.
+- **Libero build**: Failed at SmartDesign rules check due to unconnected frame_writer stream and AXI4 master ports. The CSR slave connection and interconnect configuration are correct.
+
+### Key cautions for the book
+
+- **TLAST is not frame EOF**: The bundled guide Table 5-4 and the readable RTL confirm TLAST is a line/data-valid end indication. The frame_writer's mode 2 uses TUSER[3] falling edge for frame end, which is a simulation model, not hardware-proven IP timing.
+- **64 MiB reservation**: The earlier build-log 16 MB carve-out is stale. The current requirement is eight 8 MiB slots = 64 MiB at `0x90000000-0x93ffffff`. DT reservation overlap, fabric reachability, and CPU cache invalidation/non-cached access must be re-evaluated.
+- **No TREADY**: The decoder stream has no TREADY, so FIFO sizing, DDR stall tolerance, and actual-rate losslessness require hardware-rate analysis and testing.
+
+
+---
+
+## 2026-12-30 (late) — M2b frame_writer fabric integration: address-map fix, master reroute, full build + flash run
+
+**Scope:** get the verified standalone frame_writer RTL into the reference
+fabric, build it headless on the Xeon, flash the board, and verify CSR access
+from Linux. Stream input stays tied off this round (decoder G_FORMAT stays 0;
+the parallel-to-stream adapter decision is deferred — see cautions).
+
+### What changed in the Tcl (all on `mipi-csi2-rx`, uncommitted)
+
+1. **FIC0_INITIATOR.tcl — SLAVE4 address fix.** The first attempt added
+   `SLAVE4_START_ADDR:0x60020000` params *before* the pre-existing template
+   `SLAVE4_START_ADDR:0x20000000` / `SLAVE4_END_ADDR:0x27ffffff` lines. Libero
+   core config takes the **last** duplicate, so the CSR landed at
+   0x2000_0000-0x27FF_FFFF and DRC flagged it unreachable from the CPU
+   initiator window. Worse, 0x60020000 is the **counter slave's** address
+   (window 0x6002_0000-0x6002_0470) — an overlap even if it had won.
+   Fix: delete the stale duplicate block entirely; slave4 is now a single
+   clean `0x60040000-0x60040fff`, `DATA_WIDTH:32`, `TYPE:1`, 32-bit CSR.
+   **Lesson: before adding a parameter block to a create_and_configure_core
+   list, grep for an existing block with the same prefix — these interconnect
+   Tcl files carry full 32-master/32-slave templates even when NUM_MASTERS/
+   NUM_SLAVES select fewer; duplicates resolve last-wins.**
+2. **DMA_INITIATOR.tcl — frame_writer master gets the DDR path.** The first
+   attempt hung `FRAME_WRITER:AXI4MASTER` off `FIC0_INITIATOR:AXI4mmaster1`,
+   whose slaves are only the FIC0 peripherals — no DDR reach. The DMA reaches
+   DDR through DMA_INITIATOR (master0 -> slave0 = 0x0-0xffffffff ->
+   `MSS_WRAPPER:FIC_0_AXI4_TARGET`). Rerouted frame_writer the same way:
+   DMA_INITIATOR already ships a complete **64-bit MASTER1 template**
+   (matching frame_writer's 64-bit `M_WDATA`), so the only change needed was
+   `NUM_MASTERS:1 -> 2`; FIC0_INITIATOR reverted to NUM_MASTERS:1.
+   **Same duplicate-param trap nearly hit here: a first edit inserted a fresh
+   MASTER1 block producing 140 MASTER1_ lines; reverted and used the existing
+   template instead.**
+3. **FIC_0_PERIPHERALS.tcl** — frame_writer instantiated, stream inputs tied
+   to GND (TDATA/TKEEP/TLAST/TUSER/TVALID/frame_start/frame_end), ACLK/ARESETn
+   connected, `AXI4mslave4 <-> AXI4SLAVE`, `DMA_INITIATOR:AXI4mmaster1 <->
+   AXI4MASTER`.
+4. IMX477_IF_TOP.tcl restored to HEAD (decoder stays G_FORMAT:0; the
+   G_FORMAT=1 stream-port experiment from earlier this session is fully
+   reverted).
+
+### Build
+
+- One transient failure recurred once and never again: `sd_create_pin_slices`
+  on the **stock** `DMA_CONTROLLER:INTERRUPT {[0:0]}` line died with
+  `Error: Invalid range parameter` in one fresh-project run; the identical
+  line passed in every other run (8+). Not reproducible; treated as flaky.
+  If it recurs, bisect against a pristine-HEAD build before touching edits.
+- Gated full flow (synth -> pnr -> HSS_UPDATE+EXPORT_FPE, each stage gated on
+  `The Execute Script command succeeded`): **synthesis passed** —
+  `Core has been created successfully from 'frame_writer' HDL module`,
+  frame_writer x7 in the synth log, slave4 DRC now shows
+  `0x6004_0000 - 0x6004_0FFF` and the CPU-unreachable warning is gone.
+  Remaining benign warnings: SLAVE4_AWID[0-8] vs AWID[0-7] ID-width (same
+  pattern as every other slave) and a 0x20_0000_0000-initiator reachability
+  note (that initiator never reaches 0x6xxxxxxx; same for the stock slaves).
+
+### Board baseline (pre-flash, v?/M2 fabric still loaded)
+
+- Board up (uptime ~8 h, SSH OK). `devmem2 0x60030000` -> **0xCAFEBABE**
+  (signature slave alive). Counter 0x60020000 mmap -> EPERM because the
+  tkemp-counter platform driver owns that region (expected; use sysfs there).
+- **0x60040000 reads a static 0x15062901** (unchanged across reads; +0x04
+  reads 0, +0x38 aliases +0x00). No slave is mapped there in the loaded
+  fabric — this is a default/fixed decode response, not a peripheral. Kept as
+  the discriminator: after the reflash, 0x60040038 must read **0x00000000**
+  (BOUNDARY_MODE, RO, parameter default 0) and CONTROL must write/read back.
+  A lingering 0x15062901 would mean the new design did not take.
+
+### Verification plan (post-flash)
+
+1. FPExpress PROGRAM from the thinkpad (recovery copies already versioned in
+   `~/fpga/`: basecounter, build3_recovery, m1_v1, m1_v2, v5_1). Save the new
+   job as a versioned copy before overwriting `MPFS_DISCOVERY.job`; md5-check
+   Xeon -> thinkpad transfer.
+2. JTAG programming resets the SoC; sNVM carries the design across the
+   reboot. Wait for SSH (DHCP; check `ip neigh` on the thinkpad if .233 misses).
+3. Reads (each wrapped in `timeout 5`): 0x60040038 == 0, 0x60040010 (STATUS)
+   == 0, 0x60040000 CONTROL write 1 -> readback 1, BASE_LO write/readback,
+   counter sysfs still increments.
+4. Only then claim "frame_writer works on the board" at the register level.
+   Stream capture (decoder -> adapter -> frame_writer -> DDR) remains a
+   separate milestone: needs the G_FORMAT decision, sensor init, and the
+   64 MiB carve-out at 0x90000000.
+
+### Cautions carried forward
+
+- The earlier "remaining integration work" list above is superseded on two
+  points: the master no longer targets FIC0_INITIATOR:AXI4mmaster1 (it is
+  DMA_INITIATOR:AXI4mmaster1), and G_FORMAT=1 regeneration is deferred — this
+  build keeps the decoder at G_FORMAT:0 with the writer's stream tied off.
+- Mode-2 framing (TUSER[3] falling edge) is still a simulation model, not
+  hardware-proven; the decoder CSR/interrupt path (proposed 0x60040000 in the
+  M2 notes) is now occupied by frame_writer — if the decoder AXI4-Lite is
+  ever connected, pick a different window (e.g. 0x60050000).

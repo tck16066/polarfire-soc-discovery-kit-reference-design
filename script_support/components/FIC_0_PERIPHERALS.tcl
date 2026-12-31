@@ -237,12 +237,21 @@ sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {counter_axi_slave} -
 
 # DEBUG slave (logic-analyzer tap) @ 0x60030000 (interconnect slave3)
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {debug_slave} -instance_name {DEBUG_SLAVE}
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {frame_writer} -instance_name {FRAME_WRITER}
+# Tie off frame_writer stream inputs (decoder stream not connected yet)
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TDATA_I} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TKEEP_I} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TLAST_I} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TUSER_I} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:TVALID_I} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:frame_start_i} -value {GND}
+sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {FRAME_WRITER:frame_end_i} -value {GND}
 
 
 
 # Add scalar net connections
-sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"ACLK" "DMA_CONTROLLER:CLOCK" "DMA_INITIATOR:ACLK" "FIC0_INITIATOR:ACLK" "MSS_LSRAM:ACLK" "COUNTER_AXI_SLAVE:ACLK" "DEBUG_SLAVE:ACLK" "FRAME_WRITER:ACLK" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"ARESETN" "DMA_CONTROLLER:RESETN" "DMA_INITIATOR:ARESETN" "FIC0_INITIATOR:ARESETN" "MSS_LSRAM:ARESETN" "COUNTER_AXI_SLAVE:ARESETn" "DEBUG_SLAVE:ARESETn" "FRAME_WRITER:ARESETn" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:INTERRUPT[0:0]" "DMA_CONTROLLER_IRQ" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"COUNTER_AXI_SLAVE:IRQ" "COUNTER_IRQ" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_LINK" "COUNTER_AXI_SLAVE:cam_link_i" }
@@ -265,6 +274,9 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_CONTROLLER:AXI4TargetCtrl_I
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave1" "MSS_LSRAM:AXI4_Slave" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave2" "COUNTER_AXI_SLAVE:AXI4SLAVE" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave3" "DEBUG_SLAVE:AXI4SLAVE" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"FIC0_INITIATOR:AXI4mslave4" "FRAME_WRITER:AXI4SLAVE" }
+
+sd_connect_pins -sd_name ${sd_name} -pin_names {"DMA_INITIATOR:AXI4mmaster1" "FRAME_WRITER:AXI4MASTER" }
 
 # Re-enable auto promotion of pins of type 'pad'
 auto_promote_pad_pins -promote_all 1
