@@ -1633,3 +1633,15 @@ iverilog gate PASSED: (1) 32-px pattern → 5 beats, reconstructed 40 bytes matc
 **Architecture refinement — the packer goes AFTER capture_cdc, on ACLK.** The chain is now decoder → capture_cdc(`DATA_W=10`) → capture_packer(ACLK) → frame_writer (mode 2), superseding the earlier "packer before cdc" sketch. Reason: frame_writer mode 2 samples `TUSER_I[0]`/`TUSER_I[3]` every clock and needs a clean falling edge for EOF; a per-beat TUSER sideband through the CDC goes stale during frame blanking (no beat carries the edge). The packer regenerates framing natively on ACLK — `TUSER_O[0]` pulses on the first beat, `TUSER_O[3]` is a held level cleared once `PIXELS_PER_FRAME` pixels are counted and the byte FIFO drains (SOF-resynced count). Wiring dependencies: capture_cdc instantiated `DATA_W=10, KEEP_W=2`; pixel clock retuned below ACLK (87.5 < 100 MHz) so the CDC write rate stays under the read rate.
 
 Still NOT integrated / no bitstream / no capture claim. Next: decoder G_FORMAT:0→1 regen → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
+
+---
+
+### 2026-12-31 — capture-path integration TB catches + fixes a multi-frame framing bug (commit 6469738)
+
+`script_support/hdl/capture_path_tb.v` (commit `6469738`, pushed) is an end-to-end integration TB: decoder model (PIXEL_CLOCK) → capture_cdc(`DATA_W=10`) → capture_packer (ACLK), driving two 32-pixel frames with a blanking gap. It proves the exact fabric chain before the SmartDesign rewiring.
+
+It caught a real multi-frame bug the single-frame packer TB could not: `frame_done` stays high until the next SOF clears it, so a drained FIFO re-fired the frame-valid *fall* over frame 2's SOF *rise* → frame 2 never became valid. Fixed in `capture_packer.v` by gating the fall on `frame_valid` (one-shot, one clean falling edge per frame). Added `phase4_multiframe` to `capture_packer_tb.v` for unit-level regression cover.
+
+All TBs green: combined chain (10 beats, per-frame SOF + frame-valid across the CDC, frame-0 bytes match the MIPI packing, `wfull` never asserts) + packer (packing, single-frame framing, 2592-px line → 405 beats, 2-frame framing). The chain to be wired — decoder → capture_cdc(`DATA_W=10`) → capture_packer(ACLK) → frame_writer (mode 2) — is proven in sim, de-risking the rewiring.
+
+Still NOT integrated / no bitstream / no capture claim. Next: decoder G_FORMAT:0→1 regen → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
