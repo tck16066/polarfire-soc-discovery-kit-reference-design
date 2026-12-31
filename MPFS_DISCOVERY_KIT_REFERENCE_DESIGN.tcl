@@ -300,6 +300,20 @@ download_core -vlnv {Actel:SgCore:PF_CCC:2.2.220} -location {www.microchip-ip.co
 		derive_constraints_sdc 
 
 		#
+		# // Camera clock-domain crossing declarations (M3).
+		# // Append the set_clock_groups -asynchronous lines to the derived SDC
+		# // so they ride the same project constraint list the tools already use.
+		#
+		if {[file exists "${constraint_path}/MPFS_DISCOVERY_KIT_camera_async.sdc"]} {
+			set _cam_src [open "${constraint_path}/MPFS_DISCOVERY_KIT_camera_async.sdc" r]
+			set _cam_dst [open "${project_dir}/constraint/MPFS_DISCOVERY_KIT_derived_constraints.sdc" a]
+			puts $_cam_dst ""
+			puts $_cam_dst [read $_cam_src]
+			close $_cam_src
+			close $_cam_dst
+		}
+
+		#
 		# // Auto layout SmartDesigns
 		#
 		
