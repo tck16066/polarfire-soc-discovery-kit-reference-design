@@ -220,6 +220,49 @@ module capture_packer_tb;
         end
     endtask
 
+    // ---------------- Phase 4: multi-frame framing ----------------
+    // Regression cover for the frame_valid one-shot fix: frame_done lingers high
+    // until the next SOF, so a drained FIFO must not re-fire the frame-valid fall
+    // over the next frame's SOF rise.  The combined capture_path TB caught this;
+    // this phase covers it at the packer unit level (no CDC).
+    task phase4_multiframe;
+        integer i, b;
+        reg [9:0] px;
+        begin
+            do_reset;
+            for (i = 0; i < PPF; i = i + 1) begin
+                px = (i*97 + 11) & 10'h3FF;
+                send_pixel(px, (i == 0));
+            end
+            TVALID_I = 1'b0; TUSER_I = 16'd0;
+            repeat (12) @(posedge clk);          // blanking gap
+            for (i = 0; i < PPF; i = i + 1) begin
+                px = (i*53 + 29) & 10'h3FF;
+                send_pixel(px, (i == 0));
+            end
+            TVALID_I = 1'b0; TUSER_I = 16'd0;
+            repeat (40) @(posedge clk);
+
+            if (beat_count !== 10) begin
+                $display("FAIL phase4: beat_count=%0d, expected 10", beat_count);
+                errors = errors + 1;
+            end
+            if (beat_count >= 6 && (btuser[0][0] !== 1'b1 || btuser[5][0] !== 1'b1)) begin
+                $display("FAIL phase4: SOF missing on frame-first beats (b0=%b b5=%b)",
+                         btuser[0][0], btuser[5][0]);
+                errors = errors + 1;
+            end
+            for (b = 0; b < beat_count; b = b + 1)
+                if (btuser[b][3] !== 1'b1) begin
+                    $display("FAIL phase4: beat %0d TUSER_O[3]=%b, expected 1 (frame valid)",
+                             b, btuser[b][3]);
+                    errors = errors + 1;
+                end
+            if (errors == 0)
+                $display("PASS phase4: 2 frames -> SOF on each frame-first beat, frame-valid held across both");
+        end
+    endtask
+
     // ---------------- watchdog + summary ----------------
     initial begin
         #2_000_000;
@@ -232,6 +275,7 @@ module capture_packer_tb;
         phase1_packing;
         phase2_framing;
         phase3_line;
+        phase4_multiframe;
         if (errors == 0)
             $display("=== capture_packer TB: ALL PHASES PASSED ===");
         else begin

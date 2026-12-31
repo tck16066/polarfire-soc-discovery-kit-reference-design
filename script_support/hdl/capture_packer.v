@@ -192,8 +192,12 @@ module capture_packer #(
 
             // ---- frame-valid level: fall once the frame is complete AND the
             //      FIFO has fully drained (last beat emitted), giving one clean
-            //      falling edge per frame for the writer's EOF detector. ----
-            if (frame_done & (cnt_next == {CNT_W{1'b0}}) & ~emit) begin
+            //      falling edge per frame for the writer's EOF detector.  The
+            //      frame_valid gate makes the fall one-shot: frame_done lingers
+            //      high until the next SOF clears it, and without this gate a
+            //      drained FIFO would re-fire the fall over the next frame's
+            //      SOF rise (frame 2 would never become valid). ----
+            if (frame_valid & frame_done & (cnt_next == {CNT_W{1'b0}}) & ~emit) begin
                 frame_valid <= 1'b0;
             end else if (sof_in) begin
                 frame_valid <= 1'b1;
