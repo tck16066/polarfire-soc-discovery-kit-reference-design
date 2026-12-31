@@ -35,7 +35,7 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WLAST} 
 sd_create_scalar_port -sd_name ${sd_name} -port_name {AXI4mslave0_SLAVE0_WVALID} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {DMA_CONTROLLER_IRQ} -port_direction {OUT}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {COUNTER_IRQ} -port_direction {OUT}
-# Camera-status inputs from IMX477_IF_TOP (M1 mailbox observation path)
+# Camera-status inputs from OV5647_IF_TOP (M1 mailbox observation path)
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_LINK} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {RXCLK_OBS} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {PLL_LOCK_OBS} -port_direction {IN}
@@ -44,7 +44,7 @@ sd_create_scalar_port -sd_name ${sd_name} -port_name {CLK_TRAIN_DONE} -port_dire
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L1_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {L0_TRAIN_DONE} -port_direction {IN}
 sd_create_scalar_port -sd_name ${sd_name} -port_name {CAM_FRAME_TOGGLE} -port_direction {IN}
-# M2 pixel-validity taps (whole-bus IN, from IMX477_IF_TOP_0 via kit top):
+# M2 pixel-validity taps (whole-bus IN, from OV5647_IF_TOP_0 via kit top):
 sd_create_bus_port -sd_name ${sd_name} -port_name {DATA_TYPE_OBS} -port_direction {IN} -port_range {[7:0]}
 sd_create_bus_port -sd_name ${sd_name} -port_name {WORD_COUNT_OBS} -port_direction {IN} -port_range {[15:0]}
 

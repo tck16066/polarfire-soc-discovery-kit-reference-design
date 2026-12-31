@@ -31,7 +31,7 @@ source components/MIPI_TRAINING_LITE_C0.tcl
 source components/PF_IOD_GENERIC_RX_C0.tcl
 source components/mipicsi2rxdecoderPF_C0.tcl
 source components/CAM_IOD_TIP_TOP.tcl
-source components/IMX477_IF_TOP.tcl 
+source components/OV5647_IF_TOP.tcl 
 source components/CoreUARTapb_C0.tcl 
 source components/FIC_3_0x4000_0xxx.tcl 
 source components/FIC_3_0x4xxx_xxxx.tcl 

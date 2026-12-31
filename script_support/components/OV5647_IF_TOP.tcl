@@ -1,4 +1,4 @@
-# Creating SmartDesign "IMX477_IF_TOP"
+# Creating SmartDesign "OV5647_IF_TOP"
 # Milestone 1 (mipi-csi2-rx): top of the MIPI CSI-2 RX chain for the RPi HQ
 # (IMX477) camera on J11. Mirrors the video-kit IMX334_IF_TOP with:
 #   - 2 lanes instead of 4 (L2/L3 wiring removed)
@@ -18,7 +18,7 @@
 #   - RESET_CAM_DEC/RESET_CAM_PIX tie INIT_DONE/FPGA_POR_N to VCC (the kit fed
 #     a top-level INIT_DONE port; ours is gated by EXT_RST_N <- DFN1_2_Q and
 #     PLL_LOCK <- DFN1_1_Q, which is strictly later than fabric init anyway)
-set sd_name {IMX477_IF_TOP}
+set sd_name {OV5647_IF_TOP}
 create_smartdesign -sd_name ${sd_name}
 
 # Disable auto promotion of pins of type 'pad'
@@ -177,5 +177,5 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L1_LP_DATA_N" "mipi_i
 auto_promote_pad_pins -promote_all 1
 # Save the SmartDesign 
 save_smartdesign -sd_name ${sd_name}
-# Generate SmartDesign "IMX477_IF_TOP"
+# Generate SmartDesign "OV5647_IF_TOP"
 generate_component -component_name ${sd_name}
