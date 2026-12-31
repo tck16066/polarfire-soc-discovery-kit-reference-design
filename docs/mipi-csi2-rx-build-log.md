@@ -1603,3 +1603,21 @@ the parallel-to-stream adapter decision is deferred — see cautions).
   hardware-proven; the decoder CSR/interrupt path (proposed 0x60040000 in the
   M2 notes) is now occupied by frame_writer — if the decoder AXI4-Lite is
   ever connected, pick a different window (e.g. 0x60050000).
+
+---
+
+### 2026-12-31 — Capture-path decoder interface resolved (DS50003472 v6.0) + width reconciliation decided: keep RAW10, add a packer
+
+**Authoritative source.** DS50003472, *PolarFire MIPI CSI-2 Receiver Decoder IP* User Guide, core **v6.0** — matches the instantiated `Microchip:SolutionCore:mipicsi2rxdecoderPF:6.0.0`. Interface facts below are from its Table 5-4 (AXI-4 Stream Initiator Ports) + "Video Data Mapping" section. Caution: the older UG0806 (v10.0) documents the *opposite* TUSER[0]/TLAST semantics (TUSER[0]=frame-end, TLAST=frame-end); it must not be cited for v6.0.
+
+**G_FORMAT=1 (AXI-4 Stream) contract for our config (G_NUM_OF_PIXELS:1, RAW10 width 10, 2 lanes):**
+- `TDATA_O` = G_NUM_OF_PIXELS × data-width = **10 bits**, one pixel per PIXEL_CLOCK; pixel 0 at the LSB, each pixel MSB-aligned within its max-width slice.
+- `TKEEP_O` = ⌈TDATA_O/8⌉ = 2 bits, tied all-ones. `TLAST_O` = last transfer of each **line** (not frame). `TVALID_O` = data-valid.
+- `TUSER_O[15:0]`: **[0]=Start of Frame, [3]=Frame valid VC1**, [7]=Embedded Data Valid; rest reserved.
+- **No `TREADY_I`** — source-synchronous, expects a continuously-ready sink. Pixel-side runs on `PIXEL_CLOCK_I`.
+
+This matches frame_writer **BOUNDARY_MODE=2** exactly (TUSER[0]=SOF; EOF = falling edge of delayed TUSER[3]; TLAST ignored) and is the reason the path uses a never-back-pressuring elastic FIFO (capture_cdc, `a6313ed`). frame_writer re-confirmed from RTL: `TDATA_I[63:0]` hard-fixed (only BOUNDARY_MODE/FIFO_DEPTH parameterized), `TKEEP_I[7:0]`→`M_WSTRB`, transparent 64-bit writer — so 10-bit decoder beats cannot attach directly.
+
+**Width reconciliation — decision: keep RAW10, add a packer.** The OV5647 RAW10 path is already hardware-verified (M2, `0f904cb`: mbx0 word count 3240 = 2592×10/8 bytes/line, DT 0x2B, ~16 fps); re-pointing the sensor at RAW8 would break a verified config and is only re-verifiable on hardware. MIPI RAW10 packs 4 pixels → 5 bytes: 2592 px/line → 3240 bytes/line, and 3240 ÷ 8 = **405 beats/line exactly** (every 64-bit beat full, TKEEP=8'hFF, no partial beats); full frame = 2592×1944×10/8 = **6,298,560 B = 6.01 MB < the 8 MiB slot** (787,320 beats, integer). Chain: decoder (10-bit) → **capture_packer** (new, iverilog-verifiable) → capture_cdc (CDC) → frame_writer (mode 2). Set-aside alternative: RAW8 + G_NUM_OF_PIXELS:8 → 64-bit byte-aligned beats (pure capture_cdc, no packer, and PIXEL_CLOCK÷8 would also clear the −9.596 ns pixel-clock violation) — rejected as primary only because it sacrifices the verified RAW10 config + 10-bit quality; retained as fallback.
+
+**Next (not done — no capture claim):** capture_packer.v + testbench (iverilog gate) → decoder G_FORMAT:0→1 regeneration → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
