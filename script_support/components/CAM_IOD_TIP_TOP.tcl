@@ -1,7 +1,7 @@
 # Creating SmartDesign "CAM_IOD_TIP_TOP"
 # Milestone 1 (mipi-csi2-rx): MIPI D-PHY I/O + per-lane training wrapper, 2 LANES.
 # Mirrors the video-kit RAW_BAYER CAM_IOD_TIP_TOP reduced 4 lanes -> 2 for the
-# IMX477 (RPi HQ) 2-lane config: AND4 aggregate -> AND2, L2/L3 instances,
+# OV5647 2-lane config: AND4 aggregate -> AND2, L2/L3 instances,
 # slices and ports removed. All constant ties (training tap defaults, reset
 # constants) are verbatim from the kit.
 set sd_name {CAM_IOD_TIP_TOP}

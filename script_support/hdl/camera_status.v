@@ -7,7 +7,7 @@
 // outputs do too — which is correct: no camera => no LEDs.
 //
 //   cam_en    — constant 1'b1. J11 pin 11 (ball Y14) camera enable. M0 proved
-//               the IMX477 ACKs SCCB with this held high at configuration
+//               the sensor ACKs SCCB with this held high at configuration
 //               time; nothing in the fabric needs to change it, so it is
 //               hard-tied here rather than routed to a register bit.
 //   led_link  — LED3 (U20). Sticky "lane training done" indicator: set from

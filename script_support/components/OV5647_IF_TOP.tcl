@@ -1,6 +1,6 @@
 # Creating SmartDesign "OV5647_IF_TOP"
-# Milestone 1 (mipi-csi2-rx): top of the MIPI CSI-2 RX chain for the RPi HQ
-# (IMX477) camera on J11. Mirrors the video-kit IMX334_IF_TOP with:
+# Milestone 1 (mipi-csi2-rx): top of the MIPI CSI-2 RX chain for the OV5647
+# camera on J11. Mirrors the video-kit IMX334_IF_TOP with:
 #   - 2 lanes instead of 4 (L2/L3 wiring removed)
 #   - decoder 6.0.0 port names: PIXEL_CLOCK_I (was PARALLEL_CLOCK_I),
 #     DATA_PXL0_O (was DATA_O), TRAINING_DONE_I[1:0] per-lane bus (was scalar),

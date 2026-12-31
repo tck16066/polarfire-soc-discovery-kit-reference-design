@@ -1,11 +1,11 @@
-# PF_IOD_GENERIC_RX_C0 - Milestone 1, 2-lane MIPI D-PHY RX I/O (IMX477).
+# PF_IOD_GENERIC_RX_C0 - Milestone 1, 2-lane MIPI D-PHY RX I/O (OV5647).
 # Mirrors the video-kit 4-lane config with lane-count changes only:
 #   IO_NUMBER: 4 -> 2, RXD_SPLIT_WIDTH: 4 -> 2,
 #   RX_IOG_ARCHETYPE: RX_DDRX_L_DYN_X4 -> RX_DDRX_L_DYN_X2  (UNVERIFIED - the
 #   generator validates archetypes at component creation; if X2 is rejected the
 #   build log will say so and we iterate),
-#   DATA_RATE: 500 -> 450  (450 Mbps/lane = rpi-imx477 2-lane modes;
-#   IMX477_DEFAULT_LINK_FREQ 450 MHz; 2028x1080@50fps RAW8 -> 112.5 Mpx s).
+#   DATA_RATE: 500 -> 450  (retained M1 tuning; OV5647 FULL 2592x1944 RAW10
+#   streams at 437.5 Mbps/lane = 2 x 218.75 MHz link freq, ~3% below this).
 # RATIO / DATA_RATIO / DATA_WIDTH / RXCTL_SPLIT_WIDTH kept at kit values.
 # Exporting Component Description of PF_IOD_GENERIC_RX_C0 to TCL
 # Family: PolarFireSoC
