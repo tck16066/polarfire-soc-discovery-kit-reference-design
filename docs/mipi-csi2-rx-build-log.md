@@ -1621,3 +1621,15 @@ This matches frame_writer **BOUNDARY_MODE=2** exactly (TUSER[0]=SOF; EOF = falli
 **Width reconciliation — decision: keep RAW10, add a packer.** The OV5647 RAW10 path is already hardware-verified (M2, `0f904cb`: mbx0 word count 3240 = 2592×10/8 bytes/line, DT 0x2B, ~16 fps); re-pointing the sensor at RAW8 would break a verified config and is only re-verifiable on hardware. MIPI RAW10 packs 4 pixels → 5 bytes: 2592 px/line → 3240 bytes/line, and 3240 ÷ 8 = **405 beats/line exactly** (every 64-bit beat full, TKEEP=8'hFF, no partial beats); full frame = 2592×1944×10/8 = **6,298,560 B = 6.01 MB < the 8 MiB slot** (787,320 beats, integer). Chain: decoder (10-bit) → **capture_packer** (new, iverilog-verifiable) → capture_cdc (CDC) → frame_writer (mode 2). Set-aside alternative: RAW8 + G_NUM_OF_PIXELS:8 → 64-bit byte-aligned beats (pure capture_cdc, no packer, and PIXEL_CLOCK÷8 would also clear the −9.596 ns pixel-clock violation) — rejected as primary only because it sacrifices the verified RAW10 config + 10-bit quality; retained as fallback.
 
 **Next (not done — no capture claim):** capture_packer.v + testbench (iverilog gate) → decoder G_FORMAT:0→1 regeneration → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
+
+---
+
+### 2026-12-31 — capture_packer implemented + iverilog-verified (commit 9968db7)
+
+`script_support/hdl/capture_packer.v` + `capture_packer_tb.v` (commit `9968db7`, branch `mipi-csi2-rx`, pushed) convert the decoder's 10-bit RAW10 AXI-Stream pixel beats to frame_writer's 64-bit beats via the standard MIPI CSI-2 RAW10 pack (4 px → 5 bytes: four `P[9:2]` bytes + one `{P3[1:0],P2[1:0],P1[1:0],P0[1:0]}` byte) through a circular byte FIFO that absorbs the 5-byte-group / 8-byte-beat misalignment (LCM 40 bytes). Output beats little-endian (stream byte k → `TDATA_O[8k +: 8]`), TKEEP tied `8'hFF`, TLAST tied 0.
+
+iverilog gate PASSED: (1) 32-px pattern → 5 beats, reconstructed 40 bytes match the expected MIPI packing byte-for-byte; (2) framing — SOF tags the first beat, frame-valid held on all beats, clean fall after the FIFO drains; (3) a 2592-px line → exactly 405 whole beats (3240 bytes, no partial tail).
+
+**Architecture refinement — the packer goes AFTER capture_cdc, on ACLK.** The chain is now decoder → capture_cdc(`DATA_W=10`) → capture_packer(ACLK) → frame_writer (mode 2), superseding the earlier "packer before cdc" sketch. Reason: frame_writer mode 2 samples `TUSER_I[0]`/`TUSER_I[3]` every clock and needs a clean falling edge for EOF; a per-beat TUSER sideband through the CDC goes stale during frame blanking (no beat carries the edge). The packer regenerates framing natively on ACLK — `TUSER_O[0]` pulses on the first beat, `TUSER_O[3]` is a held level cleared once `PIXELS_PER_FRAME` pixels are counted and the byte FIFO drains (SOF-resynced count). Wiring dependencies: capture_cdc instantiated `DATA_W=10, KEEP_W=2`; pixel clock retuned below ACLK (87.5 < 100 MHz) so the CDC write rate stays under the read rate.
+
+Still NOT integrated / no bitstream / no capture claim. Next: decoder G_FORMAT:0→1 regen → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
