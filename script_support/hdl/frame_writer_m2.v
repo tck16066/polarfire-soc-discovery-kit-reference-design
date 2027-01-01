@@ -125,12 +125,23 @@ module frame_writer_m2 (
     output wire [0:0]  RUSER
 );
 
+    // Reset re-register.  ARESETn is the FIC-domain global reset: a very
+    // high-fanout net (4.793 ns of net delay measured in the 80fd7ad build).
+    // frame_writer's combinational reset/enable cone (fifo_data[*]:EN) was
+    // timed from that net (worst FIC_0_CLK path, slack -1.013 ns).  Going
+    // through a local flop gives the cone a short local net to start from.
+    reg areset_q;
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) areset_q <= 1'b0;
+        else          areset_q <= 1'b1;
+    end
+
     frame_writer #(
         .BOUNDARY_MODE (2),
         .FIFO_DEPTH    (256)
     ) u_fw (
         .ACLK          (ACLK),
-        .ARESETn       (ARESETn),
+        .ARESETn       (areset_q),
         .TDATA_I       (TDATA_I),
         .TKEEP_I       (TKEEP_I),
         .TLAST_I       (TLAST_I),

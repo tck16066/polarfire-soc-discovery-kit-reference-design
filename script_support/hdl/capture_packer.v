@@ -183,7 +183,8 @@ module capture_packer #(
                 tvalid_r  <= 1'b1;
                 sof_tag_r <= sof_pending;    // tag the first beat of the frame
             end else begin
-                tvalid_r <= 1'b0;
+                tvalid_r  <= 1'b0;
+                sof_tag_r <= 1'b0;   // SOF is a one-cycle pulse, coincident with TVALID_O
             end
             if (emit & sof_pending)
                 sof_pending <= 1'b0;         // consumed by this beat's SOF tag

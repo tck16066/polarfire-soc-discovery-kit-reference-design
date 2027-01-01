@@ -66,6 +66,18 @@ module capture_packer_tb;
 
     integer errors = 0;
 
+    // ---- protocol monitor: SOF (TUSER_O[0]) must never be high without TVALID_O ----
+    // frame_writer BOUNDARY_MODE=2 samples TUSER_I[0] EVERY clock (not gated by
+    // TVALID).  A held SOF tag starts a frame on a non-valid cycle, and the next
+    // cycle's boundary_sof fires busy_protocol_event (seen on hardware 2026-12-31:
+    // SOF tag lingered between emitted beats, no frame ever committed).
+    always @(posedge clk) begin
+        if (rst_n === 1'b1 && TUSER_O[0] === 1'b1 && TVALID_O !== 1'b1) begin
+            $display("FAIL protocol: TUSER_O[0] (SOF) high with TVALID_O=%b at %0t", TVALID_O, $time);
+            errors = errors + 1;
+        end
+    end
+
     task do_reset;
         begin
             @(negedge clk);
