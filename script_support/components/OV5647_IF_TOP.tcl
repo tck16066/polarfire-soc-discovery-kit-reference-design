@@ -159,8 +159,8 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {CAMERA_STATUS:frame_
 # G_FORMAT:1 prunes DATA_TYPE_O / WORD_COUNT_O (6.0.0 XML: used iff G_FORMAT=0).
 # The observation ports keep their MPFS/FIC MBX0 wiring but read zero now; the
 # RAW10 proof comes from captured frame content instead of packet headers.
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:sof_val_cnt" "DATA_TYPE_OBS" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:sof_any_cnt" "WORD_COUNT_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:obs_lo" "DATA_TYPE_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:obs_hi" "WORD_COUNT_OBS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_frame" "led_frame" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_link" "led_link" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_link" "cam_link" }
@@ -195,7 +195,7 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L1_LP_DATA_N" "mipi_i
 # zero-extends TUSER 4->16 for capture_packer.
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TDATA_O" "CAP_CDC:wdata" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TKEEP_O" "CAP_CDC:wkeep" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TLAST_O" "CAP_CDC:wlast" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TLAST_O" "CAP_CDC:wlast" "CAP_OBS:tlast" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TUSER_O" "CAP_CDC:wuser" "CAP_OBS:tuser" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TVALID_O" "CAP_CDC:wr_en" "CAP_OBS:tvalid" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_CDC:rdata" "CAP_PACKER:TDATA_I" }

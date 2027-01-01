@@ -171,6 +171,16 @@ module frame_writer #(
     localparam [7:0] REG_LAST_FRAME_SLOT = 8'h30;
     localparam [7:0] REG_FIFO_COUNT    = 8'h34;
     localparam [7:0] REG_BOUNDARY_MODE = 8'h38;
+    // M4 debug: per-event diagnostic counters (RO) — added to find what
+    // ERROR_COUNT was counting; not part of the public ring API.
+    localparam [7:0] REG_DBG_BUSY     = 8'h3C;   // busy_protocol_event
+    localparam [7:0] REG_DBG_IDLE     = 8'h40;   // idle_protocol_event
+    localparam [7:0] REG_DBG_STARTB   = 8'h44;   // start_blocked_event
+    localparam [7:0] REG_DBG_UNEXP    = 8'h48;   // unexpected_eof_event
+    localparam [7:0] REG_DBG_OVF      = 8'h4C;   // overflow_event
+    localparam [7:0] REG_DBG_SLOT     = 8'h50;   // slot_error_event
+    localparam [7:0] REG_DBG_AXIR     = 8'h54;   // axi_response_error
+    localparam [7:0] REG_DBG_SOF      = 8'h58;   // start_event (frames started)
 
     localparam [1:0] RESP_OKAY   = 2'b00;
     localparam [1:0] RESP_SLVERR = 2'b10;
@@ -202,6 +212,8 @@ module frame_writer #(
     reg [31:0] frame_count;
     reg [31:0] overwrite_count;
     reg [31:0] error_count;
+    reg [31:0] dbg_busy_cnt, dbg_idle_cnt, dbg_startb_cnt, dbg_unexp_cnt;
+    reg [31:0] dbg_ovf_cnt, dbg_slot_cnt, dbg_axir_cnt, dbg_sof_cnt;
     reg [31:0] last_frame_bytes;
     reg [2:0]  last_frame_slot;
     reg        overflow;
@@ -308,6 +320,29 @@ module frame_writer #(
                        unexpected_eof_event || config_error_event ||
                        slot_error_event || axi_response_error;
 
+    // M4 debug: one 32-bit counter per error_event term + frame starts.
+    always @(posedge ACLK or negedge ARESETn) begin
+        if (!ARESETn) begin
+            dbg_busy_cnt   <= 32'd0;
+            dbg_idle_cnt   <= 32'd0;
+            dbg_startb_cnt <= 32'd0;
+            dbg_unexp_cnt  <= 32'd0;
+            dbg_ovf_cnt    <= 32'd0;
+            dbg_slot_cnt   <= 32'd0;
+            dbg_axir_cnt   <= 32'd0;
+            dbg_sof_cnt    <= 32'd0;
+        end else begin
+            if (busy_protocol_event)  dbg_busy_cnt   <= dbg_busy_cnt   + 1'b1;
+            if (idle_protocol_event)  dbg_idle_cnt   <= dbg_idle_cnt   + 1'b1;
+            if (start_blocked_event)  dbg_startb_cnt <= dbg_startb_cnt + 1'b1;
+            if (unexpected_eof_event) dbg_unexp_cnt  <= dbg_unexp_cnt  + 1'b1;
+            if (overflow_event)       dbg_ovf_cnt    <= dbg_ovf_cnt    + 1'b1;
+            if (slot_error_event)     dbg_slot_cnt   <= dbg_slot_cnt   + 1'b1;
+            if (axi_response_error)   dbg_axir_cnt   <= dbg_axir_cnt   + 1'b1;
+            if (start_event)          dbg_sof_cnt    <= dbg_sof_cnt    + 1'b1;
+        end
+    end
+
     function [2:0] next_slot(input [2:0] p);
         begin
             next_slot = (p == 3'd7) ? 3'd0 : p + 1'b1;
@@ -330,7 +365,10 @@ module frame_writer #(
                 REG_STATUS, REG_WRITE_INDEX, REG_READ_INDEX, REG_VALID_COUNT,
                 REG_FRAME_COUNT, REG_OVERWRITE_COUNT, REG_ERROR_COUNT,
                 REG_LAST_FRAME_BYTES, REG_LAST_FRAME_SLOT, REG_FIFO_COUNT,
-                REG_BOUNDARY_MODE: is_mapped = 1'b1;
+                REG_BOUNDARY_MODE,
+                REG_DBG_BUSY, REG_DBG_IDLE, REG_DBG_STARTB, REG_DBG_UNEXP,
+                REG_DBG_OVF, REG_DBG_SLOT, REG_DBG_AXIR, REG_DBG_SOF:
+                                       is_mapped = 1'b1;
                 default: is_mapped = 1'b0;
             endcase
         end
@@ -577,6 +615,14 @@ module frame_writer #(
                 REG_LAST_FRAME_SLOT: read_reg = {29'd0, last_frame_slot};
                 REG_FIFO_COUNT:      read_reg = fifo_count;
                 REG_BOUNDARY_MODE:   read_reg = BOUNDARY_MODE;
+                REG_DBG_BUSY:        read_reg = dbg_busy_cnt;
+                REG_DBG_IDLE:        read_reg = dbg_idle_cnt;
+                REG_DBG_STARTB:      read_reg = dbg_startb_cnt;
+                REG_DBG_UNEXP:       read_reg = dbg_unexp_cnt;
+                REG_DBG_OVF:         read_reg = dbg_ovf_cnt;
+                REG_DBG_SLOT:        read_reg = dbg_slot_cnt;
+                REG_DBG_AXIR:        read_reg = dbg_axir_cnt;
+                REG_DBG_SOF:         read_reg = dbg_sof_cnt;
                 default:             read_reg = 32'd0;
             endcase
         end
