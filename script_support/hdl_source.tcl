@@ -9,3 +9,4 @@ import_files -library work -hdl_source hdl/frame_writer_m2.v
 import_files -library work -hdl_source hdl/capture_cdc.v
 import_files -library work -hdl_source hdl/capture_cdc_raw10.v
 import_files -library work -hdl_source hdl/capture_packer.v
+import_files -library work -hdl_source hdl/capture_obs.v

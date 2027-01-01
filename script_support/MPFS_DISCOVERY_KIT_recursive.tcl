@@ -14,6 +14,7 @@ source components/FRAME_WRITER.tcl
 source components/FRAME_WRITER_M2.tcl
 source components/CAPTURE_CDC_RAW10.tcl
 source components/CAPTURE_PACKER.tcl
+source components/CAPTURE_OBS.tcl
 build_design_hierarchy
 
 #Sourcing the Tcl files for creating individual components under the top level

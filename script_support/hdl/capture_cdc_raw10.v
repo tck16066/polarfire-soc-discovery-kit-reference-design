@@ -58,6 +58,32 @@ module capture_cdc_raw10 (
     wire        f_rvalid;
     wire        f_rempty;
 
+    // ---------------------------------------------------------------
+    // SOF capture (decoder TUSER_O[0]).
+    //
+    // The decoder's sideband can pulse while TVALID_O is LOW (the FS short
+    // packet is decoded during blanking).  The plain per-beat wuser path only
+    // writes when wr_en (= TVALID_O), so such a pulse is lost.  Catch a rising
+    // edge of wuser[0] at any wclk cycle, remember it, and attach it to the
+    // next beat actually written into the FIFO.
+    // ---------------------------------------------------------------
+    reg  sof_w_d;
+    reg  sof_pend_w;
+    wire sof_rise = wuser[0] & ~sof_w_d;
+    always @(posedge wclk or negedge wrst_n) begin
+        if (!wrst_n) begin
+            sof_w_d    <= 1'b0;
+            sof_pend_w <= 1'b0;
+        end else begin
+            sof_w_d <= wuser[0];
+            if (wr_en && (sof_rise || sof_pend_w))
+                sof_pend_w <= 1'b0;
+            else if (sof_rise)
+                sof_pend_w <= 1'b1;
+        end
+    end
+    wire [3:0] wuser_eff = {wuser[3:1], (sof_rise | sof_pend_w)};
+
     capture_cdc #(
         .DATA_W     (64),
         .KEEP_W     (8),
@@ -70,7 +96,7 @@ module capture_cdc_raw10 (
         .wdata  (wdata),
         .wkeep  (wkeep),
         .wlast  (wlast),
-        .wuser  (wuser),
+        .wuser  (wuser_eff),
         .wfull  (wfull),
         .rclk   (rclk),
         .rrst_n (rrst_n),

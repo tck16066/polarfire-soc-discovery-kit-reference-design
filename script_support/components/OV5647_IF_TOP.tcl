@@ -124,6 +124,8 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {mipi_ip_0:RREADY_I} 
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {capture_cdc_raw10} -instance_name {CAP_CDC}
 # Add CAP_PACKER instance (M3: RAW10 4px->5B packer, ACLK domain)
 sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {capture_packer} -instance_name {CAP_PACKER}
+# Add CAP_OBS instance (M3: decoder TUSER[0] observation counters, pixel domain)
+sd_instantiate_hdl_core -sd_name ${sd_name} -hdl_core_name {capture_obs} -instance_name {CAP_OBS}
 
 # Add PF_CCC_C1_0 instance (parallel clock PLL: RX_CLK_G ~56.25 -> ~112.5 MHz)
 sd_instantiate_component -sd_name ${sd_name} -component_name {PF_CCC_C1} -instance_name {PF_CCC_C1_0}
@@ -157,8 +159,8 @@ sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {CAMERA_STATUS:frame_
 # G_FORMAT:1 prunes DATA_TYPE_O / WORD_COUNT_O (6.0.0 XML: used iff G_FORMAT=0).
 # The observation ports keep their MPFS/FIC MBX0 wiring but read zero now; the
 # RAW10 proof comes from captured frame content instead of packet headers.
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {DATA_TYPE_OBS} -value {GND}
-sd_connect_pins_to_constant -sd_name ${sd_name} -pin_names {WORD_COUNT_OBS} -value {GND}
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:sof_val_cnt" "DATA_TYPE_OBS" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_OBS:sof_any_cnt" "WORD_COUNT_OBS" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_frame" "led_frame" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:led_link" "led_link" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAMERA_STATUS:cam_link" "cam_link" }
@@ -167,8 +169,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_N" "CAM_IOD_0:RX_CL
 sd_connect_pins -sd_name ${sd_name} -pin_names {"MIPI_RX_CLK_P" "CAM_IOD_0:RX_CLK_P" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_DEC:CLK" "DFN1_2:CLK" "PF_CCC_C1_0:REF_CLK_0" "CAM_IOD_0:RX_CLK_G" "mipi_ip_0:CAM_CLOCK_I" "rxclk_obs" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_DEC:FABRIC_RESET_N" "mipi_ip_0:RESET_N_I" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_PIX:CLK" "DFN1_0:CLK" "DFN1_1:CLK" "PF_CCC_C1_0:OUT0_FABCLK_0" "mipi_ip_0:PIXEL_CLOCK_I" "CAMERA_STATUS:clk" "CAP_CDC:wclk" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_PIX:FABRIC_RESET_N" "CAMERA_STATUS:rst_n" "CAP_CDC:wrst_n" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_PIX:CLK" "DFN1_0:CLK" "DFN1_1:CLK" "PF_CCC_C1_0:OUT0_FABCLK_0" "mipi_ip_0:PIXEL_CLOCK_I" "CAMERA_STATUS:clk" "CAP_CDC:wclk" "CAP_OBS:wclk" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"RESET_CAM_PIX:FABRIC_RESET_N" "CAMERA_STATUS:rst_n" "CAP_CDC:wrst_n" "CAP_OBS:wrst_n" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DFN1_0:D" "TRNG_RST_N" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DFN1_1:D" "PF_CCC_C1_0:PLL_LOCK_0" "pll_lock_obs" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"DFN1_2:D" "CAM_IOD_0:training_done_o" }
@@ -194,8 +196,8 @@ sd_connect_pins -sd_name ${sd_name} -pin_names {"CAM_IOD_0:L1_LP_DATA_N" "mipi_i
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TDATA_O" "CAP_CDC:wdata" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TKEEP_O" "CAP_CDC:wkeep" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TLAST_O" "CAP_CDC:wlast" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TUSER_O" "CAP_CDC:wuser" }
-sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TVALID_O" "CAP_CDC:wr_en" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TUSER_O" "CAP_CDC:wuser" "CAP_OBS:tuser" }
+sd_connect_pins -sd_name ${sd_name} -pin_names {"mipi_ip_0:TVALID_O" "CAP_CDC:wr_en" "CAP_OBS:tvalid" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_CDC:rdata" "CAP_PACKER:TDATA_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_CDC:ruser" "CAP_PACKER:TUSER_I" }
 sd_connect_pins -sd_name ${sd_name} -pin_names {"CAP_CDC:rvalid" "CAP_PACKER:TVALID_I" }
