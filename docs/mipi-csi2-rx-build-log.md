@@ -1645,3 +1645,34 @@ It caught a real multi-frame bug the single-frame packer TB could not: `frame_do
 All TBs green: combined chain (10 beats, per-frame SOF + frame-valid across the CDC, frame-0 bytes match the MIPI packing, `wfull` never asserts) + packer (packing, single-frame framing, 2592-px line → 405 beats, 2-frame framing). The chain to be wired — decoder → capture_cdc(`DATA_W=10`) → capture_packer(ACLK) → frame_writer (mode 2) — is proven in sim, de-risking the rewiring.
 
 Still NOT integrated / no bitstream / no capture claim. Next: decoder G_FORMAT:0→1 regen → SmartDesign wiring → pixel-clock retune → full build → hardware verify.
+
+---
+
+### 2026-12-31 — M3 capture path built, flashed, tested: BOUNDARY_MODE gap, `default_nettype` leak, mode-2 SOF-pulse bug, timing attribution
+
+**Builds.**
+
+| commit | what | result |
+|---|---|---|
+| `a6cc6e5` | capture chain wired in SmartDesign (decoder → CAP_CDC → CAP_PACKER → FRAME_WRITER), decoder G_FORMAT:1 | build ALL_STAGES_SUCCEEDED 15:37, flashed; hardware test found BOUNDARY_MODE=0 |
+| `a64162a` | `frame_writer_m2.v` wrapper bakes `.BOUNDARY_MODE(2)`, `.FIFO_DEPTH(256)`; `FRAME_WRITER_M2.tcl` HDL+ core (same two BIFs); `hdl_source.tcl` import; recursive source; `FIC_0_PERIPHERALS.tcl` instantiates `frame_writer_m2` as `FRAME_WRITER` | SYNTHESIZE failed (default_nettype) |
+| `80fd7ad` | restore `` `default_nettype wire`` in `capture_cdc.v`, `capture_cdc_raw10.v`, `frame_writer_m2.v` | ALL_STAGES_SUCCEEDED 20:26, flashed; BOUNDARY_MODE=2; first capture attempt → protocol errors |
+| `665aa94` | timing: `script_support/constraints/MPFS_DISCOVERY_KIT_camera_async.sdc` + tcl appends it to the derived SDC after `derive_constraints_sdc` | in the next build |
+| `a479e16` | capture_packer SOF one-cycle pulse fix + TB monitor; `frame_writer_m2` local reset re-register (`areset_q`) | build started 20:33 |
+
+**Hardware test of `a6cc6e5`.** Link up: `mbx0 = 0x77` → `cam_link=1`, `stat_sync = 0b111011` (rxclk 1, pll_lock 1, clk_train_err 0, clk_train_done 1, l1_train_done 1, l0_train_done 1); `dtype_sync`/`wc_sync` = 0 (pins parked at GND under G_FORMAT:1); `mbx2` (`rxclk_edges`) counting; `mbx1` 0. **`0x60040038` BOUNDARY_MODE read 0, not 2.** SmartDesign has no HDL-core parameter override (`create_hdl_core` / `sd_instantiate_hdl_core` take no parameter argument; `hdl_core_*` = bif ops + delete/extract parameters only); mode 0 needs `frame_start_i`/`frame_end_i` which are tied GND → no capture. Fix: the `frame_writer_m2` wrapper (same pattern as `capture_cdc_raw10`).
+
+**SYNTHESIZE failure after the wrapper:** `@E: CG306 …/CoreUARTapb_C0/CoreUARTapb_C0_0/rtl/vlog/core/fifo_256x8_g5.v:51:39 …default_nettype is set to none. Net type of GEQTH must be declared` / `:240 … INV_1_Y` → 2 syntax errors. `` `default_nettype none`` persists to the end of the compilation unit and Synplify compiles all files in one pass; our three files set it without restoring. Rule: every file that opens with `` `default_nettype none`` ends with `` `default_nettype wire``.
+
+**First capture attempt on `80fd7ad`:** `0x60040010` STATUS = `0x44` (bit2 fifo_empty, bit6 protocol_error), ERROR_COUNT climbing ~14.3 M/s (= packed beat rate), FRAME_COUNT 0, FIFO_COUNT 0, frame_active never seen over 40 samples. Beats arrive while the writer is idle ⇒ `boundary_sof` (TUSER_I[0]) never fires ⇒ **`capture_packer` held `TUSER_O[0]` high between emitted beats** (`sof_tag_r <= sof_pending` in the emit branch, but not cleared in the non-emit branch) while `frame_writer` mode 2 samples `boundary_sof = TUSER_I[0]` **ungated by TVALID** ⇒ start_event on a non-valid cycle, then `busy_protocol_event = frame_active && boundary_sof` → `frame_invalid` → discard → idle_protocol_event per beat. Fix `a479e16`: clear `sof_tag_r` when `!emit` (one-cycle pulse coincident with `TVALID_O`); `capture_packer_tb.v` gains a protocol monitor ("TUSER_O[0] high with TVALID_O=0" → FAIL); negative control with the old RTL gives 28 errors, fixed RTL passes both TBs (`capture_packer_tb` ALL PHASES PASSED; `capture_path_tb` PASS).
+
+**Timing (corrected attribution — earlier "none in the camera IP" was wrong, that was top-100-only).** Per-domain worst slack (ns):
+- `80fd7ad` (r1_s3): FIC_0_CLK 125 MHz −1.013 (`CORERESET_0/dff_15 → ARESETn → TUSER_I gate → FRAME_WRITER/u_fw/fifo_data[122][59]:EN`, ARESETn net 4.793 ns); Y_DIV 56.256 MHz −4.957 (IOD reset-recovery, `ALn` pins, pre-existing); pixel 112.511 MHz −1.607 (worst = pre-existing reset→`DFN1_0:D`, paths 2–5 = `CAP_CDC/u_cdc/rptr_gray[*] → rptr_gray_s1[*]` −1.060…−0.951, ours); hold −4.501 (`COUNTER_AXI_SLAVE/stat_meta[*]`, pre-existing).
+- `a6cc6e5` (r1_s4): FIC_0_CLK +0.119 — its worst path was `CAP_CDC/u_cdc/wptr_gray[7] → wptr_gray_s1[7]`; Y_DIV −4.984; pixel −1.851; hold −4.512.
+- Root cause of the CDC violations: no `set_clock_groups -asynchronous` in force (the orphan `script_support/constraints/fic_clocks.sdc` is unimported and uses a stale instance name). Fix `665aa94`: `MPFS_DISCOVERY_KIT_camera_async.sdc` = `set_clock_groups -name {camera_async} -asynchronous -group {REF_CLK_50MHz, PF_CCC_C0 OUT0..OUT3} -group {MIPI_RX_CLK_P, OV5647_IF_TOP_0/CAM_IOD_0/PF_IOD_0/PF_CLK_DIV_FIFO/I_CDD/Y_DIV, OV5647_IF_TOP_0/PF_CCC_C1_0/PF_CCC_C1_0/pll_inst_0/OUT0}`, appended to the derived SDC by `MPFS_DISCOVERY_KIT_REFERENCE_DESIGN.tcl`.
+- `frame_writer_m2` wrapper now re-registers ARESETn into `areset_q` (async assert, 1-cycle deassert) so the frame_writer reset/enable cone is timed from a local flop.
+- Evidence copies: `~/Desktop/camera_project_book/logs/timing-m3-2026-12-31/` (+ `NOTES.md`).
+
+**Hardware frame-buffer plan (next test):** board DT reserve `region@84000000` (64 MiB, nomap non-reusable) → `BASE_LO=0x84000000`, `BASE_HI=0`, `SLOT_SIZE=0x800000` (8 × 8 MiB), `CONTROL=1`.
+
+**Not done:** no capture claim — no frame has been committed to DDR yet; pixel-clock retune (112.511 → 87.5 MHz) not done.
