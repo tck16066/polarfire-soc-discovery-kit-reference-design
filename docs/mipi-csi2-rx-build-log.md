@@ -1676,3 +1676,26 @@ Still NOT integrated / no bitstream / no capture claim. Next: decoder G_FORMAT:0
 **Hardware frame-buffer plan (next test):** board DT reserve `region@84000000` (64 MiB, nomap non-reusable) → `BASE_LO=0x84000000`, `BASE_HI=0`, `SLOT_SIZE=0x800000` (8 × 8 MiB), `CONTROL=1`.
 
 **Not done:** no capture claim — no frame has been committed to DDR yet; pixel-clock retune (112.511 → 87.5 MHz) not done.
+
+## 8. Resolution (2027-01-01, ~03:30 EST) — capture works, timing closes
+
+**Commits:** `a6a6771` (camera_async SDC imported as its own constraint + organize_tool_files), `c69de76` (capture_cdc_raw10 SOF capture during blanking + capture_obs counters).
+
+**Build run 4:** SYNTH ✓ 01:09, PLACEROUTE ✓ 02:07 (seed 1 slack +0.759, saved), EXPORT_FPE ✓ 03:08:32 = ALL_STAGES_SUCCEEDED. Flashed; board rebooted.
+
+**Timing now:** FIC_0_CLK 125 MHz **+0.759** (worst setup path `FRAME_WRITER/u_fw/slot_size[5] → current_write_addr[35]`), OUT3 +2.586, Y_DIV +3.803, pixel +4.377. Hold: −3.292 at seed 1, repaired by the min-delay loop to **−0.265**; the remaining hold set is decoder-internal `MSC_i_*` (pre-existing — 95 of 100 hold paths in the `80fd7ad` min report). So `set_clock_groups -asynchronous` removed the cross-domain violations: −4.96 → +0.76 worst.
+
+**Capture on the board (bitstream `c69de76`):**
+- `0x60040038` BOUNDARY_MODE = 2; `mbx0 = 0x77` (link up).
+- frame_writer: BASE_LO=0x84000000, BASE_HI=0, SLOT_SIZE=0x800000, CONTROL=1.
+- 3 s later: FRAME_COUNT 45; later polling: ~15 frames/s; `0x6004002c` LAST_FRAME_BYTES = 0x00601BC0 = **6,298,560**; VALID_COUNT 7 (ring of 8); OVERWRITE_COUNT rising; WRITE_INDEX moving.
+- DDR read of oldest valid slot (slot 6 @ 0x87000000), decoded RAW10: **5,038,848 pixels = 2592 × 1944**, min 0 max 32, mean 15.29, σ 1.33 (dark-frame values, plausible).
+- Writer stopped (CONTROL=0) for the read, then re-enabled (FRAME_COUNT 685 → 710 confirms resumption).
+- NB: Python mmap of /dev/mem needs `os.O_RDWR|os.O_SYNC` (O_RDONLY gives EACCES); devmem2 works the same way.
+
+**The three fixes that got there (after BOUNDARY_MODE):**
+1. `capture_packer`: `sof_tag_r` only set in the emit branch and never cleared → `TUSER_O[0]` stayed high between beats; `frame_writer` mode 2 samples `boundary_sof = TUSER_I[0]` every clock (no TVALID gate) → start then `busy_protocol_event` → frame discarded. Fixed (clear when `!emit`) + protocol monitor in `capture_packer_tb` (old RTL → 28 errors).
+2. `capture_cdc_raw10`: the decoder pulses `TUSER[0]` **only while TVALID_O is low** (blanking) — proven with `capture_obs` counters on the OBS mailboxes (`mbx0` [30:15]=sof_any_cnt ≈16/s = frame rate; [14:7]=sof_val_cnt = 0). The CDC wrote `wuser` only on `wr_en`. Fixed: rising-edge capture + pending → attach to next beat; `sof_gap_tb`.
+3. SDC: appending to the derived SDC got **overwritten** — `derive_constraints_sdc` runs again at SYNTHESIZE start ("derived constraint files already exist … overwrite"). Fixed: separate SDC + `import_files -sdc` + `organize_tool_files` (full lists) for SYNTHESIZE/PLACEROUTE/VERIFYTIMING.
+
+**Residual to chase:** ERROR_COUNT still increments ~1.7 M/s; sticky STATUS bits overflow(bit4)/protocol_error(bit6)/frame_error(bit9) set — `idle_protocol_event` beats between frames (writer idle after commit but beats still arriving). All frames still commit; not blocking capture.
