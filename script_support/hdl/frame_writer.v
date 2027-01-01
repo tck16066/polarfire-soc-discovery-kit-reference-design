@@ -181,6 +181,7 @@ module frame_writer #(
     localparam [7:0] REG_DBG_SLOT     = 8'h50;   // slot_error_event
     localparam [7:0] REG_DBG_AXIR     = 8'h54;   // axi_response_error
     localparam [7:0] REG_DBG_SOF      = 8'h58;   // start_event (frames started)
+    localparam [7:0] REG_DBG_PEAK     = 8'h5C;   // max fifo_count seen since reset
 
     localparam [1:0] RESP_OKAY   = 2'b00;
     localparam [1:0] RESP_SLVERR = 2'b10;
@@ -188,7 +189,11 @@ module frame_writer #(
     localparam [1:0] AXI_AW   = 2'd1;
     localparam [1:0] AXI_W    = 2'd2;
     localparam [1:0] AXI_B    = 2'd3;
-    localparam integer MAX_BURST_BEATS = 16;
+    localparam integer MAX_BURST_BEATS = 64;
+    // Effective burst cap: never more than half the FIFO, so a burst always
+    // leaves headroom for the input stream while it drains.
+    localparam integer BURST_MAX = (FIFO_DEPTH >= 2*MAX_BURST_BEATS) ?
+                                   MAX_BURST_BEATS : (FIFO_DEPTH/2);
 
     // ---------------- CSR configuration registers ----------------
     reg        enable;
@@ -214,6 +219,7 @@ module frame_writer #(
     reg [31:0] error_count;
     reg [31:0] dbg_busy_cnt, dbg_idle_cnt, dbg_startb_cnt, dbg_unexp_cnt;
     reg [31:0] dbg_ovf_cnt, dbg_slot_cnt, dbg_axir_cnt, dbg_sof_cnt;
+    reg [31:0] dbg_fifo_peak;
     reg [31:0] last_frame_bytes;
     reg [2:0]  last_frame_slot;
     reg        overflow;
@@ -236,8 +242,8 @@ module frame_writer #(
 
     // ---------------- AXI master state ----------------
     reg [1:0]  axi_state;
-    reg [4:0]  burst_len;       // 1..16 beats
-    reg [4:0]  w_index;
+    reg [7:0]  burst_len;       // 1..BURST_MAX beats
+    reg [7:0]  w_index;
     reg [37:0] burst_addr;
     reg        burst_eof;
     reg [37:0] current_write_addr;
@@ -285,12 +291,12 @@ module frame_writer #(
     wire fifo_push = push_req && (!fifo_full || fifo_pop);
     wire overflow_event = push_req && fifo_full && !fifo_pop;
 
-    wire [4:0] available_burst = (fifo_count >= MAX_BURST_BEATS) ?
-                                 MAX_BURST_BEATS : fifo_count;
-    wire [37:0] burst_span = {33'd0, available_burst} << 3;
+    wire [7:0] available_burst = (fifo_count >= BURST_MAX) ?
+                                 BURST_MAX : fifo_count;
+    wire [37:0] burst_span = {30'd0, available_burst} << 3;
     wire burst_issue_ready = frame_active && !frame_invalid &&
                              (fifo_count != 0) &&
-                             ((fifo_count >= MAX_BURST_BEATS) || frame_eof) &&
+                             ((fifo_count >= BURST_MAX) || frame_eof) &&
                              !overflow_event && !busy_protocol_event &&
                              !axi_response_error;
     wire slot_error_event = (axi_state == AXI_IDLE) && burst_issue_ready &&
@@ -331,6 +337,7 @@ module frame_writer #(
             dbg_slot_cnt   <= 32'd0;
             dbg_axir_cnt   <= 32'd0;
             dbg_sof_cnt    <= 32'd0;
+            dbg_fifo_peak  <= 32'd0;
         end else begin
             if (busy_protocol_event)  dbg_busy_cnt   <= dbg_busy_cnt   + 1'b1;
             if (idle_protocol_event)  dbg_idle_cnt   <= dbg_idle_cnt   + 1'b1;
@@ -340,6 +347,7 @@ module frame_writer #(
             if (slot_error_event)     dbg_slot_cnt   <= dbg_slot_cnt   + 1'b1;
             if (axi_response_error)   dbg_axir_cnt   <= dbg_axir_cnt   + 1'b1;
             if (start_event)          dbg_sof_cnt    <= dbg_sof_cnt    + 1'b1;
+            if ({24'd0, fifo_count} > dbg_fifo_peak) dbg_fifo_peak <= {24'd0, fifo_count};
         end
     end
 
@@ -367,7 +375,8 @@ module frame_writer #(
                 REG_LAST_FRAME_BYTES, REG_LAST_FRAME_SLOT, REG_FIFO_COUNT,
                 REG_BOUNDARY_MODE,
                 REG_DBG_BUSY, REG_DBG_IDLE, REG_DBG_STARTB, REG_DBG_UNEXP,
-                REG_DBG_OVF, REG_DBG_SLOT, REG_DBG_AXIR, REG_DBG_SOF:
+                REG_DBG_OVF, REG_DBG_SLOT, REG_DBG_AXIR, REG_DBG_SOF,
+                REG_DBG_PEAK:
                                        is_mapped = 1'b1;
                 default: is_mapped = 1'b0;
             endcase
@@ -377,7 +386,7 @@ module frame_writer #(
     // ---------------- AXI master output assignments ----------------
     assign M_AWID    = 8'd0;
     assign M_AWADDR  = burst_addr;
-    assign M_AWLEN   = {3'd0, burst_len} - 8'd1;
+    assign M_AWLEN   = burst_len - 8'd1;
     assign M_AWSIZE  = 3'd3;       // 8 bytes per beat
     assign M_AWBURST = 2'b01;      // INCR
     assign M_AWLOCK  = 1'b0;
@@ -537,23 +546,23 @@ module frame_writer #(
     always @(posedge ACLK or negedge ARESETn) begin
         if (!ARESETn) begin
             axi_state          <= AXI_IDLE;
-            burst_len          <= 5'd0;
-            w_index            <= 5'd0;
+            burst_len          <= 8'd0;
+            w_index            <= 8'd0;
             burst_addr         <= 38'd0;
             burst_eof          <= 1'b0;
             current_write_addr <= 38'd0;
             frame_bytes        <= 32'd0;
         end else if (start_event) begin
             axi_state          <= AXI_IDLE;
-            burst_len          <= 5'd0;
-            w_index            <= 5'd0;
+            burst_len          <= 8'd0;
+            w_index            <= 8'd0;
             burst_eof          <= 1'b0;
             current_write_addr <= start_addr;
             frame_bytes        <= 32'd0;
         end else if (axi_discard_pulse || axi_commit_pulse || immediate_discard) begin
             axi_state <= AXI_IDLE;
-            burst_len <= 5'd0;
-            w_index   <= 5'd0;
+            burst_len <= 8'd0;
+            w_index   <= 8'd0;
             burst_eof <= 1'b0;
         end else begin
             case (axi_state)
@@ -561,14 +570,14 @@ module frame_writer #(
                     if (burst_issue_ready && !slot_error_event) begin
                         burst_len  <= available_burst;
                         burst_addr <= current_write_addr;
-                        burst_eof  <= frame_eof && (fifo_count <= MAX_BURST_BEATS);
+                        burst_eof  <= frame_eof && (fifo_count <= BURST_MAX);
                         axi_state  <= AXI_AW;
                     end
                 end
                 AXI_AW: begin
                     if (M_AWREADY) begin
                         axi_state <= AXI_W;
-                        w_index   <= 5'd0;
+                        w_index   <= 8'd0;
                     end
                 end
                 AXI_W: begin
@@ -577,7 +586,7 @@ module frame_writer #(
                         frame_bytes <= frame_bytes + keep_count(fifo_keep[fifo_rd_ptr]);
                         if (w_index == (burst_len - 1'b1)) begin
                             axi_state <= AXI_B;
-                            w_index   <= 5'd0;
+                            w_index   <= 8'd0;
                         end else begin
                             w_index <= w_index + 1'b1;
                         end
@@ -623,6 +632,7 @@ module frame_writer #(
                 REG_DBG_SLOT:        read_reg = dbg_slot_cnt;
                 REG_DBG_AXIR:        read_reg = dbg_axir_cnt;
                 REG_DBG_SOF:         read_reg = dbg_sof_cnt;
+                REG_DBG_PEAK:        read_reg = dbg_fifo_peak;
                 default:             read_reg = 32'd0;
             endcase
         end

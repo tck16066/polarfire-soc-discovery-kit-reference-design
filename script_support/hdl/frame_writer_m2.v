@@ -11,7 +11,7 @@
 //   BOUNDARY_MODE = 2 : TUSER_I[0] (SOF) starts a frame and the falling edge
 //                       of TUSER_I[3] (frame-valid) ends it; TLAST ignored
 //                       (the capture_packer regenerates this framing).
-//   FIFO_DEPTH    = 256 : frame_writer default.
+//   FIFO_DEPTH    = 1024 : 4x the default, absorbs AXI write-path stalls.
 //
 // frame_writer.v itself is unchanged. Pure Verilog-2001.
 // ============================================================================
@@ -138,7 +138,7 @@ module frame_writer_m2 (
 
     frame_writer #(
         .BOUNDARY_MODE (2),
-        .FIFO_DEPTH    (256)
+        .FIFO_DEPTH    (1024)
     ) u_fw (
         .ACLK          (ACLK),
         .ARESETn       (areset_q),
