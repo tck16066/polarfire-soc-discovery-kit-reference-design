@@ -189,7 +189,7 @@ module frame_writer #(
     localparam [1:0] AXI_AW   = 2'd1;
     localparam [1:0] AXI_W    = 2'd2;
     localparam [1:0] AXI_B    = 2'd3;
-    localparam integer MAX_BURST_BEATS = 64;
+    localparam integer MAX_BURST_BEATS = 128;
     // Effective burst cap: never more than half the FIFO, so a burst always
     // leaves headroom for the input stream while it drains.
     localparam integer BURST_MAX = (FIFO_DEPTH >= 2*MAX_BURST_BEATS) ?
